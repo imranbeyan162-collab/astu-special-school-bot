@@ -1,0 +1,8 @@
+{
+  "name": "astu-special-school-bot",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "uv run --no-project --with-requirements requirements-dev.txt python -m pytest && node --test tests/format.test.mjs"
+  }
+}

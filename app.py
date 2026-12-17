@@ -1,13 +1,17 @@
 import os
-import re
-import sqlite3
-import random
 import csv
 import io
-from datetime import datetime
-from flask import Flask, request, jsonify, render_template, session, redirect, url_for, Response
-from flask_cors import CORS
+import hashlib
+import hmac
+import secrets
+import sqlite3
+from datetime import datetime, timedelta, timezone
+from flask import Flask, request, jsonify, render_template, session, Response
 from dotenv import load_dotenv
+from redis.exceptions import RedisError
+
+from answers import HOME, LANGUAGES, backup_answer, detect_language, language_guide, saved_answer
+from storage import STATUSES, normalize_ticket_id, open_store
 
 # Search and load .env from current directory first, or from python project
 load_dotenv()
@@ -15,122 +19,121 @@ if not os.getenv("GROQ") and not os.getenv("GROQ_API_KEY"):
     load_dotenv(r"c:\Users\rjik\python project\.env")
 
 app = Flask(__name__)
-CORS(app)
 
-# Secret key for admin session management
-app.secret_key = os.getenv("SECRET_KEY", "astu_special_school_2026_complaint_key_xyz987")
-
-ENV_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")
+ON_RENDER = bool(os.getenv("RENDER"))
+ETHIOPIA = timezone(timedelta(hours=3))  # Render's own clock runs on UTC
 DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "complaints.db")
-ADMIN_CODE = os.getenv("ADMIN_CODE", "astu ss2026").strip().lower()
 
 # ==============================================================================
-# Database Initialization & Helpers
+# Complaint storage
 # ==============================================================================
-def get_db():
-    conn = sqlite3.connect(DB_PATH)
-    conn.row_factory = sqlite3.Row
-    return conn
+store = open_store(os.getenv("REDIS_URL", "").strip(), DB_PATH)
+if ON_RENDER and not store.permanent:
+    print("WARNING: REDIS_URL is not set. Render will erase all complaints when this service restarts.")
 
-def init_db():
+@app.errorhandler(RedisError)
+@app.errorhandler(sqlite3.Error)
+def storage_failed(error):
+    print(f"Storage error: {type(error).__name__}: {error}")
+    return jsonify({"error": "We can't reach the complaint records right now. Please try again in a minute."}), 503
+
+# ==============================================================================
+# Admin sign-in settings
+# ==============================================================================
+# This passcode was published in the public GitHub repository, so it is never accepted.
+LEAKED_ADMIN_CODES = {"astu ss2026"}
+MIN_ADMIN_CODE_LENGTH = 8
+
+def read_admin_code():
+    """The admin passcode, or None when no safe passcode has been set."""
+    code = os.getenv("ADMIN_CODE", "").strip()
+    if not code:
+        print("ADMIN_CODE is not set, so admin sign-in is switched off.")
+    elif code.lower() in LEAKED_ADMIN_CODES:
+        print("ADMIN_CODE is the old passcode that was published on GitHub. Choose a new one. Admin sign-in is switched off.")
+    elif len(code) < MIN_ADMIN_CODE_LENGTH:
+        print(f"ADMIN_CODE must be at least {MIN_ADMIN_CODE_LENGTH} characters. Admin sign-in is switched off.")
+    else:
+        return code
+    return None
+
+def read_secret_key():
+    """The key that signs the admin's session cookie."""
+    key = os.getenv("SECRET_KEY", "").strip()
+    if key:
+        return key
     try:
-        with get_db() as conn:
-            conn.execute("""
-                CREATE TABLE IF NOT EXISTS complaints (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    ticket_id TEXT UNIQUE NOT NULL,
-                    created_at TEXT NOT NULL,
-                    student_name TEXT,
-                    grade_section TEXT,
-                    contact_info TEXT,
-                    category TEXT NOT NULL,
-                    subject TEXT NOT NULL,
-                    message TEXT NOT NULL,
-                    status TEXT NOT NULL DEFAULT 'Pending',
-                    admin_notes TEXT DEFAULT ''
-                );
-            """)
-            conn.commit()
-    except Exception as e:
-        print(f"Error initializing complaints database: {e}")
+        return store.shared_secret("session_key")
+    except (RedisError, sqlite3.Error) as error:
+        print(f"Could not read the saved session key, using a temporary one: {type(error).__name__}")
+        return secrets.token_hex(32)
 
-# Initialize database
-init_db()
+ADMIN_CODE = read_admin_code()
+app.secret_key = read_secret_key()
+app.config.update(
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE="Lax",
+    SESSION_COOKIE_SECURE=ON_RENDER,
+    PERMANENT_SESSION_LIFETIME=timedelta(hours=12),
+    MAX_CONTENT_LENGTH=64 * 1024,
+)
+
+def admin_stamp():
+    """Ties a session to the current passcode, so changing it signs everyone out."""
+    return hmac.new(app.secret_key.encode(), ADMIN_CODE.encode(), hashlib.sha256).hexdigest()
+
+def is_admin():
+    return ADMIN_CODE is not None and hmac.compare_digest(str(session.get("admin", "")), admin_stamp())
 
 # ==============================================================================
-# Knowledge Base & Prompts
+# Request helpers
 # ==============================================================================
-INFO = """ASTU Special School
+def client_ip():
+    if ON_RENDER:
+        forwarded = request.headers.get("CF-Connecting-IP") or request.headers.get("X-Forwarded-For", "").split(",")[0]
+        if forwarded.strip():
+            return forwarded.strip()
+    return request.remote_addr or "unknown"
 
-Location:
-Adama, Ethiopia
+def read_json():
+    data = request.get_json(silent=True)
+    return data if isinstance(data, dict) else {}
 
-About the school:
-ASTU Special School is a secondary school located in Adama, 
-Ethiopia, established under the umbrella of Adama Science and Technology University (ASTU).
+def text_field(data, name, limit):
+    value = data.get(name)
+    return value.strip()[:limit] if isinstance(value, str) else ""
 
-The school focuses on academic excellence and provides a 
-competitive learning environment for talented students. Students have opportunities to learn from one another, 
-exchange knowledge, collaborate, and develop academically.
+def too_many():
+    return jsonify({"error": "Too many tries. Please wait 15 minutes and try again."}), 429
 
-The school promotes:
-- Academic excellence
-- Science and technology education
-- Critical thinking
-- Problem solving
-- Collaboration
-- Discipline
-- Healthy academic competition
-- Student development
+# ==============================================================================
+# What the bot knows
+# ==============================================================================
+INFO = """- ASTU Special School is a non-boarding secondary school in Adama, Ethiopia, under Adama Science and Technology University (ASTU).
+- It focuses on academic excellence and gives talented students a competitive place to learn from one another.
+- It promotes science and technology education, critical thinking, problem solving, collaboration, discipline, healthy academic competition and student development.
+- Director: Mr. Garedew Jima. Vice director: Mr. Mekonen Kebede.
+- Phone: 022 211 8846. Email: astuss@gmail.com. Telegram: @ASTU_SPS.
+- Complaints and suggestions: choose "Submit a complaint" on this page. A name is not required. The student gets a private code like ASTU-XXXX-XXXX and enters it under "Check a reply" to read the school's answer. Only the school administration reads complaints."""
 
-Leadership:
-- Director: Mr. Garedew Jima
-- Vice Director: Mr. Mekonen Kebede
+SYSTEM_PROMPT = f"""You answer visitors' questions about ASTU Special School: students, parents and guests.
 
-Contact:
-- School phone: 022 211 8846
-- Email: astuss@gmail.com
-- Location: Adama, Ethiopia
-- Telegram: @ASTU_SPS
+How to answer:
+- Reply in the visitor's language: English, Amharic or Afaan Oromo.
+- Be warm and direct. Use 1 to 3 short sentences, or a short list when the answer is a list. No emojis, headings or tables.
+- If someone tells you their name, greet them by name and remember it.
+- Small talk is fine: answer it kindly, then offer help with the school.
+- For anything about the school, use only the facts below. Never guess or invent a fact.
+- If a school fact is missing (fees, admission, grades, uniform and so on), say you don't have it yet and give the school's phone and Telegram. The developers, @GTRXBomerance and @Fear_NF on Telegram, can add it.
+- If someone asks how to sign in as an admin or for a staff page or passcode, say that staff access is arranged by the school administration, and nothing more.
 
-School type:
-ASTU Special School is a non-boarding secondary school.
-
-Student Complaints & Feedback:
-Students can submit complaints, issues, or suggestions through the school's official Complaint & Feedback Portal (accessible via the Report/Complaint button or directly at /admin for school leaders). Submissions can be anonymous. Each submission receives a unique ticket code (e.g. ASTU-4821). Students can check the school administration's official reply anytime by entering their code in the 'Check Response' tracker. The school administration reviews and manages all student feedback in the secure Admin Portal."""
-
-SYSTEM_PROMPT = f"""You are a friendly, welcoming, and interactive AI chatbot for ASTU Special School.
-
-Personality and Behavior:
-- Always be warm, polite, and engaging with visitors.
-- When someone introduces themselves (for example, saying 'my name is Imran' or 'I am Sarah'), warmly greet them: 'Oh, welcome Imran! How are you doing today? How can I assist you regarding ASTU Special School?', and remember their name in the ongoing conversation.
-- When someone asks how you are, respond politely and ask how you can help them with ASTU Special School.
-- If a user asks about submitting a complaint, reporting a problem, or giving feedback, let them know that ASTU Special School has a direct student complaint portal where they can submit complaints (anonymously if desired), and school administrators review them in the Admin Portal.
-- For factual questions about ASTU Special School (location, directors, contact, programs, boarding), answer accurately based on the verified information below:
-```{INFO}```
-
-Missing Information Guideline:
-- If a user asks for specific institutional ASTU Special School facts that are NOT in the verified records above (such as tuition fees, specific uniform colors, or clubs not listed), clearly and politely explain that you do not currently have that school information in your records rather than inventing an answer, and provide the developer Telegram contacts (@GTRXBomerance or @Fear_NF) so they can request it to be added.
-- NEVER give the 'missing information' or developer contact message for friendly greetings, casual small talk, or personal introductions! Always respond to greetings warmly and interactively."""
-
-FEW_SHOT_MESSAGES = [
-    {"role": "system", "content": SYSTEM_PROMPT},
-    {"role": "user", "content": "my name is imran"},
-    {"role": "assistant", "content": "Oh, welcome Imran! How are you doing today? How can I assist you regarding ASTU Special School?"},
-    {"role": "user", "content": "where does astu special school located"},
-    {"role": "assistant", "content": "ASTU Special School is a secondary school located in Adama, Ethiopia, established under the umbrella of Adama Science and Technology University (ASTU)."},
-    {"role": "user", "content": "who is the director of astu special school"},
-    {"role": "assistant", "content": "ASTU Special School director is Mr. Garedew Jima, and the Vice Director is Mr. Mekonen Kebede."},
-    {"role": "user", "content": "how can i contact astu special school"},
-    {"role": "assistant", "content": "You can contact ASTU Special School through the following channels:\n- School phone: 022 211 8846\n- Email: astuss@gmail.com\n- Location: Adama, Ethiopia\n- Telegram: @ASTU_SPS"},
-    {"role": "user", "content": "how can I submit a complaint or suggestion to the school?"},
-    {"role": "assistant", "content": "You can easily submit a complaint or suggestion directly to the school administration using our **Complaint & Feedback Portal**! Simply click the **'Complaint / Report'** button at the top or in the sidebar. You can choose to submit it anonymously or provide your details. School administrators receive and review all feedback in the Admin Portal."}
-]
+Facts:
+{INFO}"""
 
 def get_api_key():
     key = os.getenv("GROQ_API_KEY") or os.getenv("GROQ") or os.getenv("GROQ_KEY")
     if key:
-        clean_key = key.strip('\'" \\t\\r\\n')
+        clean_key = key.strip().strip("'\"").strip()
         if not clean_key.startswith("gsk_your_groq") and len(clean_key) > 10:
             return clean_key
     return None
@@ -141,504 +144,301 @@ def get_groq_client():
         return None
     try:
         from groq import Groq
-        return Groq(api_key=api_key)
+        # No automatic retries: when one model is busy we move on to the next at once.
+        return Groq(api_key=api_key, max_retries=0, timeout=12)
     except Exception as e:
         print(f"Error initializing Groq: {e}")
         return None
 
-def answer_from_verified_kb(question: str):
-    """
-    Offline fallback responder if Groq network is unreachable.
-    Always maintains friendly, interactive personality and answers verified facts.
-    """
-    q = question.lower().strip()
+# Each model has its own daily limit on the free plan, so together they allow
+# about three times as many questions as one model.
+MODELS = ("openai/gpt-oss-120b", "qwen/qwen3.8-27b", "openai/gpt-oss-20b")
+BEST_FOR_AMHARIC = "qwen/qwen3.8-27b"
 
-    # Friendly Introduction / Name detection (e.g. 'my name is Imran', 'I am Imran')
-    name_match = re.search(r"(?:my name is|i am|i'm|call me)\s+([A-Za-z]+)", q, re.IGNORECASE)
-    if name_match:
-        name = name_match.group(1).capitalize()
-        return f"Oh, welcome {name}! How are you doing today? How can I assist you regarding ASTU Special School?"
+def models_to_try(language):
+    first = BEST_FOR_AMHARIC if language == "am" else os.getenv("GROQ_MODEL", "").strip()
+    return list(dict.fromkeys(([first] if first else []) + list(MODELS)))
 
-    # Name inquiry
-    if any(term in q for term in ["what is my name", "what's my name", "who am i", "remember my name"]):
-        return "You haven't told me your name yet! What should I call you?"
-
-    # Friendly greeting
-    if any(term in q for term in ["hello", "hi", "hey", "selam", "greetings", "good morning", "good afternoon"]):
-        return "👋 **Hello! Welcome to ASTU Special School AI Assistant.**\n\nHow are you doing today? I can help you with questions about our school campus, leadership, contacts, complaint submissions, or academic programs."
-
-    # 'How are you'
-    if "how are you" in q:
-        return "I'm doing great, thank you for asking! How are you doing today? How can I assist you regarding ASTU Special School?"
-
-    # Complaint and suggestions inquiry
-    if any(term in q for term in ["complaint", "complain", "feedback", "suggestion", "report an issue", "report a problem", "admin portal", "check response", "track complaint", "check complaint", "reply"]):
-        return (
-            "📝 **ASTU Special School Complaint & Feedback System**\n\n"
-            "Students can submit complaints and track school responses directly:\n\n"
-            "- **Submit Feedback / Complaint**: Click the **'Complaint'** button in the navigation or sidebar (can be 100% anonymous).\n"
-            "- **Ticket Reference Code**: When you submit, you will receive a unique ticket code (e.g. `ASTU-4821`).\n"
-            "- **Check School Response**: Click **'Check Response'** and enter your code to view the official review and reply written by school administration!"
-        )
-
-    # Location query
-    if any(term in q for term in ["location", "located", "where is", "where does", "where's", "place", "city", "adama", "ethiopia"]):
-        return (
-            "📍 **Location of ASTU Special School**\n\n"
-            "ASTU Special School is a secondary school located in **Adama, Ethiopia**, "
-            "established under the umbrella of **Adama Science and Technology University (ASTU)**."
-        )
-
-    # Leadership query
-    if any(term in q for term in ["director", "vice director", "principal", "head", "leader", "garedew", "jima", "mekonen", "kebede"]):
-        return (
-            "👨‍🏫 **School Leadership**\n\n"
-            "The administration of ASTU Special School is led by:\n"
-            "- **Director**: Mr. Garedew Jima\n"
-            "- **Vice Director**: Mr. Mekonen Kebede"
-        )
-
-    # Contact query
-    if any(term in q for term in ["contact", "phone", "email", "call", "reach", "telegram", "channel", "number", "tel"]):
-        return (
-            "📞 **Contact Information**\n\n"
-            "You can contact ASTU Special School through the following verified channels:\n"
-            "- **School Phone**: 022 211 8846\n"
-            "- **Email**: astuss@gmail.com\n"
-            "- **Location**: Adama, Ethiopia\n"
-            "- **Official Telegram**: @ASTU_SPS"
-        )
-
-    # Boarding status
-    if any(term in q for term in ["boarding", "board", "dorm", "hostel", "live", "stay"]):
-        return (
-            "🏫 **School Type**\n\n"
-            "ASTU Special School is a **non-boarding** secondary school."
-        )
-
-    # Promotion / Focus / About
-    if any(term in q for term in ["promote", "focus", "values", "about the school", "mission", "curriculum", "excellence", "science", "collaboration", "what does the school", "what is astu"]):
-        return (
-            "🎯 **About ASTU Special School**\n\n"
-            "ASTU Special School is a secondary school in Adama, Ethiopia under ASTU that focuses on "
-            "academic excellence and provides a competitive learning environment for talented students.\n\n"
-            "**The school promotes:**\n"
-            "- Academic excellence\n"
-            "- Science and technology education\n"
-            "- Critical thinking & Problem solving\n"
-            "- Collaboration & Discipline\n"
-            "- Healthy academic competition\n"
-            "- Student development"
-        )
-
-    # Fallback for unlisted school inquiries
-    return (
-        "I do not currently have that specific information in my verified ASTU Special School records.\n\n"
-        "Please contact the school developers on Telegram so they can verify and add it:\n"
-        "- @GTRXBomerance\n"
-        "- @Fear_NF"
-    )
+def ask_ai(client, messages, language):
+    """The AI's reply, or None when no model can answer right now."""
+    for model in models_to_try(language):
+        options = {}
+        if "gpt-oss" in model:
+            options["reasoning_effort"] = "low"
+        elif "qwen" in model:
+            options["reasoning_effort"] = "none"
+        try:
+            response = client.chat.completions.create(
+                model=model, messages=messages, temperature=0.3, max_completion_tokens=900, **options)
+            reply = (response.choices[0].message.content or "").strip()
+            if reply:
+                return reply
+            print(f"{model} gave an empty answer.")
+        except Exception as e:
+            print(f"{model} could not answer: {type(e).__name__}: {str(e)[:200]}")
+    return None
 
 # ==============================================================================
-# Public Chat & Health Routes
+# Public pages
 # ==============================================================================
+COMPLAINT_CATEGORIES = (
+    ("Academic & Teachers", "Lessons and teachers"),
+    ("Facilities & Campus", "Classrooms and campus"),
+    ("Cafeteria & Dining", "Cafeteria and food"),
+    ("Discipline & Student Welfare", "Discipline and student welfare"),
+    ("Administration & Registry", "Administration and registry"),
+    ("Extracurricular & Sports", "Clubs and sports"),
+    ("General Suggestion", "A suggestion, or something else"),
+)
+
 @app.route("/")
 def index():
-    return render_template("index.html")
+    return render_template("index.html", languages=LANGUAGES, home=HOME)
 
-@app.route("/api/health", methods=["GET"])
+@app.route("/complaint")
+def complaint_page():
+    return render_template("complaint.html", categories=COMPLAINT_CATEGORIES)
+
+@app.route("/reply")
+def reply_page():
+    return render_template("reply.html")
+
+@app.route("/api/health", methods=["GET", "POST"])
 def health():
-    key = get_api_key()
-    model = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
-    masked_key = f"{key[:7]}...{key[-4:]} (len: {len(key)})" if key else "NOT_CONFIGURED"
-    return jsonify({
-        "status": "online",
-        "school": "ASTU Special School",
-        "model": model,
-        "api_key_configured": bool(key),
-        "key_preview": masked_key
-    })
-
-@app.route("/api/settings/key", methods=["POST"])
-def save_api_key():
-    data = request.get_json() or {}
-    key = data.get("api_key", "").strip()
-
-    if not key:
-        return jsonify({"error": "API Key cannot be empty."}), 400
-
-    if not key.startswith("gsk_") or len(key) < 15:
-        return jsonify({"error": "Invalid Groq API key format. A valid Groq key starts with 'gsk_'."}), 400
-
-    os.environ["GROQ_API_KEY"] = key
-    os.environ["GROQ"] = key
-
+    """Visited every 10 minutes by Upstash QStash (which sends POST) so that Render
+    does not put the site to sleep. It also reads once from the complaint store,
+    which keeps the free Redis database from being removed as unused."""
     try:
-        new_lines = []
-        key_written = False
-        if os.path.exists(ENV_PATH):
-            with open(ENV_PATH, "r", encoding="utf-8") as f:
-                lines = f.readlines()
-            for line in lines:
-                if line.startswith("GROQ_API_KEY=") or line.startswith("GROQ="):
-                    if not key_written:
-                        new_lines.append(f"GROQ_API_KEY={key}\n")
-                        key_written = True
-                else:
-                    new_lines.append(line)
-        if not key_written:
-            new_lines.append(f"GROQ_API_KEY={key}\n")
-
-        with open(ENV_PATH, "w", encoding="utf-8") as f:
-            f.writelines(new_lines)
-    except Exception as e:
-        print(f"Warning: could not write to .env: {e}")
-
-    return jsonify({
-        "success": True,
-        "message": "Groq API key saved successfully! High-speed AI is now active."
-    })
+        store.hits("health")
+        storage = "permanent" if store.permanent else "temporary"
+    except (RedisError, sqlite3.Error) as error:
+        print(f"Health check: storage is unreachable: {type(error).__name__}")
+        storage = "unreachable"
+    return jsonify({"status": "online", "school": "ASTU Special School", "storage": storage})
 
 @app.route("/api/chat", methods=["POST"])
 def chat():
-    data = request.get_json() or {}
-    user_message = data.get("message", "").strip()
+    data = read_json()
+    user_message = text_field(data, "message", 1000)
     history = data.get("history", [])
 
     if not user_message:
         return jsonify({"error": "Message cannot be empty."}), 400
 
-    client = get_groq_client()
+    # The most common questions are answered from answers.py, without the AI.
+    saved = saved_answer(user_message)
+    if saved:
+        return jsonify({"reply": saved, "mode": "saved"})
 
-    # If Groq is not configured, fall back to intelligent offline responder
-    if client is None:
-        answer = answer_from_verified_kb(user_message)
-        return jsonify({
-            "reply": answer,
-            "mode": "verified_kb"
-        })
-
-    # Prepare complete prompt including system prompt, few-shots, and conversation history
-    messages_payload = list(FEW_SHOT_MESSAGES)
-
-    # Pass ongoing conversation history for memory and context
+    messages = [{"role": "system", "content": f"{SYSTEM_PROMPT}\n\n{language_guide(user_message)}".strip()}]
     if isinstance(history, list):
-        for msg in history[-10:]:
+        for msg in history[-8:]:
+            if not isinstance(msg, dict):
+                continue
             role = msg.get("role")
-            content = msg.get("content")
-            if role in ["user", "assistant"] and content:
-                messages_payload.append({"role": role, "content": content})
+            content = text_field(msg, "content", 1500)
+            if role in ("user", "assistant") and content:
+                messages.append({"role": role, "content": content})
+    messages.append({"role": "user", "content": user_message})
 
-    # Current user message
-    messages_payload.append({"role": "user", "content": user_message})
-
-    # Use user's model openai/gpt-oss-120b
-    model_name = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
-
-    try:
-        response = client.chat.completions.create(
-            model=model_name,
-            messages=messages_payload,
-            temperature=0.8
-        )
-        reply = response.choices[0].message.content
-        return jsonify({"reply": reply, "mode": "groq_ai"})
-    except Exception as e:
-        err_msg = str(e)
-        # Fallback to fast model if model name fails
-        if "model_not_found" in err_msg.lower() and model_name != "llama-3.3-70b-versatile":
-            try:
-                response = client.chat.completions.create(
-                    model="llama-3.3-70b-versatile",
-                    messages=messages_payload,
-                    temperature=0.8
-                )
-                return jsonify({"reply": response.choices[0].message.content, "mode": "groq_ai"})
-            except Exception:
-                pass
-
-        # If cloud call fails, use the verified knowledge base
-        print(f"Groq error occurred: {err_msg}")
-        fallback_answer = answer_from_verified_kb(user_message)
-        return jsonify({
-            "reply": fallback_answer,
-            "mode": "fallback_kb",
-            "error_detail": err_msg
-        })
+    client = get_groq_client()
+    reply = ask_ai(client, messages, detect_language(user_message)) if client else None
+    if reply:
+        return jsonify({"reply": reply, "mode": "ai"})
+    return jsonify({"reply": backup_answer(user_message), "mode": "backup"})
 
 # ==============================================================================
 # Student Complaints Submission API
 # ==============================================================================
 @app.route("/api/complaints", methods=["POST"])
 def submit_complaint():
-    data = request.get_json() or {}
-    category = data.get("category", "").strip()
-    subject = data.get("subject", "").strip()
-    message = data.get("message", "").strip()
-    student_name = data.get("student_name", "").strip() or "Anonymous"
-    grade_section = data.get("grade_section", "").strip()
-    contact_info = data.get("contact_info", "").strip()
+    data = read_json()
+    complaint = {
+        "created_at": datetime.now(ETHIOPIA).strftime("%Y-%m-%d %H:%M:%S"),
+        "student_name": text_field(data, "student_name", 100) or "Anonymous",
+        "grade_section": text_field(data, "grade_section", 60),
+        "contact_info": text_field(data, "contact_info", 120),
+        "category": text_field(data, "category", 60),
+        "subject": text_field(data, "subject", 120),
+        "message": text_field(data, "message", 5000),
+    }
 
-    if not category:
+    if not complaint["category"]:
         return jsonify({"error": "Please select a category for your complaint."}), 400
-    if not subject:
+    if not complaint["subject"]:
         return jsonify({"error": "Please provide a subject line."}), 400
-    if not message:
+    if not complaint["message"]:
         return jsonify({"error": "Please provide the complaint details."}), 400
 
-    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    random_suffix = random.randint(1000, 9999)
-    ticket_id = f"ASTU-{random_suffix}"
+    # High limit on purpose: a whole school can share one internet address.
+    limit_key = f"submit:{client_ip()}"
+    if store.hits(limit_key) >= 60:
+        return too_many()
+    ticket_id = store.add(complaint)
+    store.hit(limit_key, 15 * 60)
 
-    try:
-        with get_db() as conn:
-            cursor = conn.cursor()
-            # Ensure unique ticket id
-            cursor.execute("SELECT id FROM complaints WHERE ticket_id = ?", (ticket_id,))
-            while cursor.fetchone():
-                random_suffix = random.randint(1000, 9999)
-                ticket_id = f"ASTU-{random_suffix}"
-
-            cursor.execute("""
-                INSERT INTO complaints (ticket_id, created_at, student_name, grade_section, contact_info, category, subject, message, status, admin_notes)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Pending', '')
-            """, (ticket_id, now, student_name, grade_section, contact_info, category, subject, message))
-            conn.commit()
-
-        return jsonify({
-            "success": True,
-            "ticket_id": ticket_id,
-            "message": "Complaint submitted successfully! School administration will review your submission."
-        }), 201
-    except Exception as e:
-        print(f"Error saving complaint: {e}")
-        return jsonify({"error": f"Failed to save complaint: {str(e)}"}), 500
+    return jsonify({
+        "success": True,
+        "ticket_id": ticket_id,
+        "message": "Complaint submitted. The school administration will review it."
+    }), 201
 
 @app.route("/api/complaints/track", methods=["POST"])
 def track_complaint():
-    data = request.get_json() or {}
-    raw_code = data.get("ticket_id", "").strip().upper()
-
-    # Normalization: handle '#ASTU-1234', '1234', 'ASTU-1234', 'astu-1234'
-    code = raw_code.lstrip("#")
-    if not code.startswith("ASTU-") and code.isdigit():
-        code = f"ASTU-{code}"
-
-    if not code:
+    typed = text_field(read_json(), "ticket_id", 40)
+    if not typed:
         return jsonify({"error": "Please enter your complaint reference code."}), 400
 
-    try:
-        with get_db() as conn:
-            cursor = conn.cursor()
-            cursor.execute("""
-                SELECT ticket_id, created_at, category, subject, message, status, admin_notes
-                FROM complaints
-                WHERE UPPER(ticket_id) = ?
-            """, (code,))
-            row = cursor.fetchone()
+    limit_key = f"track:{client_ip()}"
+    if store.hits(limit_key) >= 60:
+        return too_many()
 
-        if not row:
-            return jsonify({
-                "success": False,
-                "error": f"No complaint found matching ticket code '{raw_code}'. Please double-check your code and try again."
-            }), 404
-
-        comp = dict(row)
+    ticket_id = normalize_ticket_id(typed)
+    complaint = store.get(ticket_id) if ticket_id else None
+    if not complaint:
+        store.hit(limit_key, 15 * 60)
         return jsonify({
-            "success": True,
-            "complaint": {
-                "ticket_id": comp["ticket_id"],
-                "created_at": comp["created_at"],
-                "category": comp["category"],
-                "subject": comp["subject"],
-                "message": comp["message"],
-                "status": comp["status"],
-                "admin_response": comp["admin_notes"] or ""
-            }
-        })
-    except Exception as e:
-        print(f"Error tracking complaint: {e}")
-        return jsonify({"error": f"Server error: {str(e)}"}), 500
+            "success": False,
+            "error": f"No complaint found for the code '{typed}'. Please check the code and try again."
+        }), 404
+
+    # Never send back the student's name, class or contact details here.
+    return jsonify({
+        "success": True,
+        "complaint": {
+            "ticket_id": complaint["ticket_id"],
+            "created_at": complaint["created_at"],
+            "category": complaint["category"],
+            "subject": complaint["subject"],
+            "message": complaint["message"],
+            "status": complaint["status"],
+            "admin_response": complaint["admin_notes"] or ""
+        }
+    })
 
 # ==============================================================================
-# Admin Portal & Authentication
+# Admin page (separate page, not linked from the public site)
 # ==============================================================================
 @app.route("/admin")
 def admin_page():
-    is_authenticated = session.get("is_admin") is True
-    return render_template("admin.html", authenticated=is_authenticated)
+    response = app.make_response(render_template(
+        "admin.html",
+        authenticated=is_admin(),
+        storage_is_temporary=ON_RENDER and not store.permanent,
+    ))
+    response.headers["X-Robots-Tag"] = "noindex, nofollow"
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 @app.route("/api/admin/login", methods=["POST"])
 def admin_login():
-    data = request.get_json() or {}
-    code = data.get("code", "").strip().lower()
-
-    if code == ADMIN_CODE:
-        session["is_admin"] = True
-        return jsonify({
-            "success": True,
-            "message": "Admin authorization successful."
-        })
-    else:
+    if ADMIN_CODE is None:
         return jsonify({
             "success": False,
-            "error": "Invalid admin access code. Please check your passcode and try again."
-        }), 401
+            "error": "Admin sign-in is not set up yet. A new ADMIN_CODE has to be set on the server."
+        }), 503
+
+    limit_key = f"login:{client_ip()}"
+    if store.hits(limit_key) >= 8:
+        return too_many()
+
+    code = text_field(read_json(), "code", 200)
+    if not hmac.compare_digest(code.encode(), ADMIN_CODE.encode()):
+        store.hit(limit_key, 15 * 60)
+        return jsonify({"success": False, "error": "Wrong passcode. Please try again."}), 401
+
+    session.clear()
+    session.permanent = True
+    session["admin"] = admin_stamp()
+    return jsonify({"success": True, "message": "Signed in."})
 
 @app.route("/api/admin/logout", methods=["POST"])
 def admin_logout():
-    session.pop("is_admin", None)
-    return jsonify({
-        "success": True,
-        "message": "Logged out successfully."
-    })
+    session.clear()
+    return jsonify({"success": True, "message": "Signed out."})
 
 @app.route("/api/admin/complaints", methods=["GET"])
 def get_admin_complaints():
-    if not session.get("is_admin"):
-        return jsonify({"error": "Unauthorized. Admin authentication required."}), 401
+    if not is_admin():
+        return jsonify({"error": "Please sign in."}), 401
 
-    status_filter = request.args.get("status", "").strip()
-    category_filter = request.args.get("category", "").strip()
+    status_filter = request.args.get("status", "").strip().lower()
+    category_filter = request.args.get("category", "").strip().lower()
     search_query = request.args.get("q", "").strip().lower()
 
-    query = "SELECT * FROM complaints WHERE 1=1"
-    params = []
+    complaints = store.all()
 
-    if status_filter and status_filter.lower() != "all":
-        query += " AND LOWER(status) = ?"
-        params.append(status_filter.lower())
+    stats = {"total": len(complaints), **{status: 0 for status in STATUSES}}
+    for c in complaints:
+        stats[c["status"]] = stats.get(c["status"], 0) + 1
 
-    if category_filter and category_filter.lower() != "all":
-        query += " AND LOWER(category) = ?"
-        params.append(category_filter.lower())
+    if status_filter and status_filter != "all":
+        complaints = [c for c in complaints if c["status"].lower() == status_filter]
+    if category_filter and category_filter != "all":
+        complaints = [c for c in complaints if c["category"].lower() == category_filter]
+    if search_query:
+        searched = ("ticket_id", "subject", "message", "student_name", "grade_section", "contact_info")
+        complaints = [c for c in complaints if any(search_query in (c[f] or "").lower() for f in searched)]
 
-    query += " ORDER BY id DESC"
-
-    try:
-        with get_db() as conn:
-            cursor = conn.cursor()
-            cursor.execute(query, params)
-            rows = cursor.fetchall()
-            complaints = [dict(row) for row in rows]
-
-            # In-memory search filter for multi-field coverage
-            if search_query:
-                complaints = [
-                    c for c in complaints
-                    if search_query in c["ticket_id"].lower()
-                    or search_query in c["subject"].lower()
-                    or search_query in c["message"].lower()
-                    or search_query in (c["student_name"] or "").lower()
-                    or search_query in (c["grade_section"] or "").lower()
-                    or search_query in (c["contact_info"] or "").lower()
-                ]
-
-            # Overall stats
-            cursor.execute("SELECT status, COUNT(*) as count FROM complaints GROUP BY status")
-            status_counts = cursor.fetchall()
-            stats = {"total": 0, "Pending": 0, "Under Review": 0, "Resolved": 0, "Dismissed": 0}
-            total = 0
-            for sc in status_counts:
-                s = sc["status"]
-                c = sc["count"]
-                total += c
-                stats[s] = c
-            stats["total"] = total
-
-        return jsonify({
-            "success": True,
-            "complaints": complaints,
-            "stats": stats
-        })
-    except Exception as e:
-        print(f"Error fetching complaints: {e}")
-        return jsonify({"error": f"Failed to retrieve complaints: {str(e)}"}), 500
+    return jsonify({"success": True, "complaints": complaints, "stats": stats})
 
 @app.route("/api/admin/complaints/<ticket_id>/update", methods=["POST"])
 def update_admin_complaint(ticket_id):
-    if not session.get("is_admin"):
-        return jsonify({"error": "Unauthorized"}), 401
+    if not is_admin():
+        return jsonify({"error": "Please sign in."}), 401
 
-    data = request.get_json() or {}
-    new_status = data.get("status")
-    admin_notes = data.get("admin_notes")
+    data = read_json()
+    status = data.get("status")
+    admin_notes = text_field(data, "admin_notes", 5000) if isinstance(data.get("admin_notes"), str) else None
 
-    if not new_status and admin_notes is None:
+    if status is None and admin_notes is None:
         return jsonify({"error": "Nothing to update."}), 400
+    if status is not None and status not in STATUSES:
+        return jsonify({"error": "Unknown status."}), 400
 
-    updates = []
-    params = []
-    if new_status:
-        updates.append("status = ?")
-        params.append(new_status)
-    if admin_notes is not None:
-        updates.append("admin_notes = ?")
-        params.append(admin_notes)
-
-    params.append(ticket_id)
-
-    try:
-        with get_db() as conn:
-            cursor = conn.cursor()
-            cursor.execute(f"UPDATE complaints SET {', '.join(updates)} WHERE ticket_id = ?", params)
-            conn.commit()
-            if cursor.rowcount == 0:
-                return jsonify({"error": "Complaint not found."}), 404
-
-        return jsonify({"success": True, "message": f"Complaint {ticket_id} updated successfully."})
-    except Exception as e:
-        return jsonify({"error": f"Database error: {str(e)}"}), 500
+    if not store.update(ticket_id, status=status, admin_notes=admin_notes):
+        return jsonify({"error": "Complaint not found."}), 404
+    return jsonify({"success": True, "message": f"Complaint {ticket_id} updated."})
 
 @app.route("/api/admin/complaints/<ticket_id>", methods=["DELETE"])
 def delete_admin_complaint(ticket_id):
-    if not session.get("is_admin"):
-        return jsonify({"error": "Unauthorized"}), 401
+    if not is_admin():
+        return jsonify({"error": "Please sign in."}), 401
 
-    try:
-        with get_db() as conn:
-            cursor = conn.cursor()
-            cursor.execute("DELETE FROM complaints WHERE ticket_id = ?", (ticket_id,))
-            conn.commit()
-            if cursor.rowcount == 0:
-                return jsonify({"error": "Complaint not found."}), 404
+    if not store.delete(ticket_id):
+        return jsonify({"error": "Complaint not found."}), 404
+    return jsonify({"success": True, "message": f"Complaint {ticket_id} deleted."})
 
-        return jsonify({"success": True, "message": f"Complaint {ticket_id} deleted successfully."})
-    except Exception as e:
-        return jsonify({"error": f"Database error: {str(e)}"}), 500
+def spreadsheet_safe(value):
+    """Stop Excel from running student text that starts like a formula."""
+    text = str(value or "")
+    return "'" + text if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
 
 @app.route("/api/admin/export", methods=["GET"])
 def export_complaints():
-    if not session.get("is_admin"):
-        return jsonify({"error": "Unauthorized"}), 401
+    if not is_admin():
+        return jsonify({"error": "Please sign in."}), 401
 
-    try:
-        with get_db() as conn:
-            cursor = conn.cursor()
-            cursor.execute("SELECT ticket_id, created_at, student_name, grade_section, contact_info, category, subject, message, status, admin_notes FROM complaints ORDER BY id DESC")
-            rows = cursor.fetchall()
+    fields = ("ticket_id", "created_at", "student_name", "grade_section", "contact_info",
+              "category", "subject", "message", "status", "admin_notes")
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow(["Ticket ID", "Date Submitted", "Student Name", "Grade & Section", "Contact Info",
+                     "Category", "Subject", "Complaint Details", "Status", "School Reply"])
+    for c in store.all():
+        writer.writerow([spreadsheet_safe(c[f]) for f in fields])
 
-        output = io.StringIO()
-        writer = csv.writer(output)
-        writer.writerow(["Ticket ID", "Date Submitted", "Student Name", "Grade & Section", "Contact Info", "Category", "Subject", "Complaint Details", "Status", "Admin Notes"])
-        for row in rows:
-            writer.writerow(list(row))
-
-        return Response(
-            output.getvalue(),
-            mimetype="text/csv",
-            headers={"Content-Disposition": f"attachment;filename=ASTU_Special_School_Complaints_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv"}
-        )
-    except Exception as e:
-        return jsonify({"error": f"Export error: {str(e)}"}), 500
+    filename = f"ASTU_Special_School_Complaints_{datetime.now(ETHIOPIA).strftime('%Y%m%d_%H%M%S')}.csv"
+    # The leading mark tells Excel the file is UTF-8, so Amharic text opens correctly.
+    return Response("\ufeff" + output.getvalue(), mimetype="text/csv",
+                    headers={"Content-Disposition": f"attachment;filename={filename}"})
 
 if __name__ == "__main__":
     port = int(os.getenv("PORT", 5000))
     debug_mode = os.getenv("FLASK_DEBUG", "false").lower() == "true"
     print("=" * 60)
-    print("ASTU Special School AI Assistant & Admin Portal")
+    print("ASTU Special School AI Assistant")
     print(f"Chatbot running at:     http://localhost:{port}")
-    print(f"Admin Portal running at: http://localhost:{port}/admin")
-    print(f"Admin Passcode:         astu ss2026")
+    print(f"Admin page running at:  http://localhost:{port}/admin")
     print("=" * 60)
     app.run(host="0.0.0.0", port=port, debug=debug_mode)

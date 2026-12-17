@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}Check a reply | ASTU Special School{% endblock %}
+
+{% block main %}
+<div class="sheet">
+  <h1>Check a reply</h1>
+  <p class="lead">Enter the private code you got when you sent your complaint.</p>
+
+  <form id="replyForm" novalidate>
+    <div class="field">
+      <label for="ticket">Your code</label>
+      <div class="field-with-button">
+        <input id="ticket" name="ticket" type="text" maxlength="40" required autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ASTU-XXXX-XXXX">
+        <button type="submit" class="button" id="checkReply">Check</button>
+      </div>
+    </div>
+    <p class="form-error" id="replyError" role="alert" hidden></p>
+  </form>
+
+  <section class="result" id="result" tabindex="-1" hidden>
+    <p class="status" id="status"></p>
+    <h2>The school's reply</h2>
+    <p class="reply-text" id="replyText"></p>
+    <h2>What you sent</h2>
+    <p class="sent-title" id="sentTitle"></p>
+    <p class="sent-text" id="sentText"></p>
+    <p class="sent-date" id="sentDate"></p>
+  </section>
+</div>
+{% endblock %}
+
+{% block scripts %}<script type="module" src="/static/js/reply.js?v=6"></script>{% endblock %}

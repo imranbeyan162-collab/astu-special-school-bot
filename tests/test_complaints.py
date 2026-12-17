@@ -1,0 +1,124 @@
+"""Complaints: a student sends one, the school replies, the student reads the reply.
+
+Every test runs twice: once on the local file and once on Redis.
+"""
+import csv
+import io
+import re
+
+import pytest
+import redis
+
+import storage
+
+
+def test_student_sends_school_replies_student_reads(client, admin, send):
+    code = send(student_name="Sara", contact_info="@sara")
+    assert re.fullmatch(r"ASTU-[2-9A-HJKMNP-Z]{4}-[2-9A-HJKMNP-Z]{4}", code)
+
+    arrived = admin.get("/api/admin/complaints").get_json()["complaints"]
+    assert [(c["ticket_id"], c["student_name"], c["status"]) for c in arrived] == [(code, "Sara", "Pending")]
+
+    assert admin.post(f"/api/admin/complaints/{code}/update", json={"status": "Resolved"}).status_code == 200
+    assert admin.post(f"/api/admin/complaints/{code}/update", json={"admin_notes": "መስኮቱ ተጠግኗል"}).status_code == 200
+
+    seen = client.post("/api/complaints/track", json={"ticket_id": code}).get_json()["complaint"]
+    assert seen["status"] == "Resolved"
+    assert seen["admin_response"] == "መስኮቱ ተጠግኗል"
+    assert seen["message"] == "The window in room 4 is broken."
+
+
+def test_tracking_never_shows_who_complained(client, send):
+    code = send(student_name="Sara", grade_section="11-A", contact_info="0911000000")
+    text = client.post("/api/complaints/track", json={"ticket_id": code}).get_data(as_text=True)
+    assert not any(private in text for private in ("Sara", "11-A", "0911000000"))
+
+
+@pytest.mark.parametrize("typed", ["{full}", "#{full}", "{short}", "{lower}", " {spaced} "])
+def test_code_can_be_typed_in_different_ways(client, send, typed):
+    code = send()
+    typed = typed.format(full=code, short=code[5:], lower=code.lower(), spaced=code.replace("-", " "))
+    assert client.post("/api/complaints/track", json={"ticket_id": typed}).status_code == 200
+
+
+@pytest.mark.parametrize("typed", ["4821", "ASTU-4821", "ASTU-AAAA-AAAA", "nonsense!", "ASTU-0000-0000"])
+def test_wrong_code_finds_nothing(client, send, typed):
+    send()
+    assert client.post("/api/complaints/track", json={"ticket_id": typed}).status_code == 404
+
+
+@pytest.mark.parametrize("missing", ["category", "subject", "message"])
+def test_required_fields(client, missing):
+    body = {"category": "a", "subject": "b", "message": "c", missing: "   "}
+    assert client.post("/api/complaints", json=body).status_code == 400
+
+
+@pytest.mark.parametrize("body", ["not json", "[1, 2]", "null", '{"subject": 5}'])
+def test_broken_requests_do_not_crash(client, body):
+    for url in ("/api/complaints", "/api/complaints/track", "/api/chat", "/api/admin/login"):
+        status = client.post(url, data=body, content_type="application/json").status_code
+        assert status in (400, 401), url
+
+
+def test_newest_first_filters_search_and_totals(admin, send):
+    first = send(subject="Library hours")
+    second = send(subject="Water tap", category="General Suggestion")
+    admin.post(f"/api/admin/complaints/{first}/update", json={"status": "Under Review"})
+
+    def listed(query=""):
+        return [c["ticket_id"] for c in admin.get(f"/api/admin/complaints{query}").get_json()["complaints"]]
+
+    assert listed() == [second, first]
+    assert listed("?status=Under%20Review") == [first]
+    assert listed("?category=General%20Suggestion") == [second]
+    assert listed("?q=WATER") == [second]
+    stats = admin.get("/api/admin/complaints?q=water").get_json()["stats"]
+    assert stats == {"total": 2, "Pending": 1, "Under Review": 1, "Resolved": 0, "Dismissed": 0}
+
+
+def test_changing_status_keeps_the_reply(admin, send):
+    code = send()
+    admin.post(f"/api/admin/complaints/{code}/update", json={"admin_notes": "We are on it"})
+    admin.post(f"/api/admin/complaints/{code}/update", json={"status": "Dismissed"})
+    complaint = admin.get("/api/admin/complaints").get_json()["complaints"][0]
+    assert (complaint["status"], complaint["admin_notes"]) == ("Dismissed", "We are on it")
+
+
+def test_delete_and_unknown_codes(admin, send):
+    code = send()
+    url = f"/api/admin/complaints/{code}"
+    assert admin.post(f"{url}/update", json={"status": "Hacked"}).status_code == 400
+    assert admin.delete(url).status_code == 200
+    assert admin.delete(url).status_code == 404
+    assert admin.post(f"{url}/update", json={"status": "Resolved"}).status_code == 404
+    assert admin.get("/api/admin/complaints").get_json()["complaints"] == []
+
+
+def test_export_opens_safely_in_excel(admin, send):
+    send(subject="=HYPERLINK(\"http://bad\")", message="ሰላም")
+    data = admin.get("/api/admin/export").data
+    assert data.startswith(b"\xef\xbb\xbf")
+    rows = list(csv.reader(io.StringIO(data.decode("utf-8-sig"))))
+    assert rows[1][6].startswith("'=")
+    assert rows[1][7] == "ሰላም"
+
+
+def test_complaints_survive_a_restart(tmp_path):
+    complaint = {"created_at": "now", "student_name": "", "grade_section": "", "contact_info": "",
+                 "category": "a", "subject": "b", "message": "c"}
+    path = str(tmp_path / "restart.db")
+    before = storage.SqliteStore(path)
+    code, key = before.add(complaint), before.shared_secret("session_key")
+    after = storage.SqliteStore(path)
+    assert after.get(code)["message"] == "c"
+    assert after.shared_secret("session_key") == key
+
+
+def test_student_is_told_when_saving_fails(client, web, monkeypatch):
+    def broken(*args, **kwargs):
+        raise redis.exceptions.ConnectionError("secret-host.upstash.io refused")
+    monkeypatch.setattr(web.store, "add", broken)
+    response = client.post("/api/complaints", json={"category": "a", "subject": "b", "message": "c"})
+    assert response.status_code == 503
+    assert "success" not in response.get_json()
+    assert "upstash" not in response.get_data(as_text=True)

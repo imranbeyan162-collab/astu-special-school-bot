@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <title>{% block title %}ASTU Special School{% endblock %}</title>
+  <meta name="description" content="Ask about ASTU Special School in Adama, Ethiopia, or send the school a complaint or suggestion.">
+  <meta name="theme-color" content="#0d1424">
+  <link rel="icon" href="/static/img/icon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+Ethiopic:wght@400;600&family=Schibsted+Grotesk:wght@400;500;600&display=swap">
+  <link rel="stylesheet" href="/static/css/style.css?v=7">
+</head>
+<body class="{% block body_class %}{% endblock %}">
+  <a class="skip" href="#main">Skip to the page</a>
+
+  <header class="top">
+    <a class="name" href="/">ASTU Special School</a>
+    <nav class="top-links" aria-label="Main">
+      <button type="button" class="plain-link" data-new-chat hidden>New chat</button>
+      <a href="/reply">Check a reply</a>
+      <a class="button" href="/complaint">Submit a complaint</a>
+    </nav>
+    <button type="button" class="menu-button" id="menuOpen" aria-haspopup="dialog">Menu</button>
+  </header>
+
+  <dialog class="menu" id="menu" aria-label="Menu">
+    <div class="menu-top">
+      <span class="name">ASTU Special School</span>
+      <button type="button" class="menu-button" id="menuClose">Close</button>
+    </div>
+    <ul class="menu-links">
+      <li><a href="/">Ask a question</a></li>
+      <li><a href="/complaint">Submit a complaint</a></li>
+      <li><a href="/reply">Check a reply</a></li>
+    </ul>
+    {% include "_directory.html" %}
+  </dialog>
+
+  <div class="page">
+    <aside class="side" aria-label="About the school">
+      <figure>
+        <img src="/static/img/school-building.jpg" width="981" height="977" alt="The three-storey brick-red main building of ASTU Special School, with a garden in front">
+        <figcaption>Main academic building, Adama</figcaption>
+      </figure>
+      {% include "_directory.html" %}
+    </aside>
+    <main id="main" class="main">
+      {% block main %}{% endblock %}
+    </main>
+  </div>
+
+  <script type="module" src="/static/js/menu.js?v=6"></script>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

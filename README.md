@@ -31,7 +31,7 @@ pip install -r requirements.txt
 Create a `.env` file in the project directory (or copy `.env.example` to `.env`):
 ```env
 GROQ=gsk_your_groq_api_key_here
-GROQ_MODEL=llama-3.3-70b-versatile
+ADMIN_CODE=choose_your_own_passcode
 PORT=5000
 ```
 > *Tip: You can generate a free Groq API key at [console.groq.com/keys](https://console.groq.com/keys).*
@@ -44,6 +44,18 @@ Open your browser and navigate to:
 ```
 http://localhost:5000
 ```
+
+### 5. Run the tests
+```bash
+pnpm test
+```
+This needs [uv](https://docs.astral.sh/uv/), which finds Python and the test tools for you. Run it after every change.
+
+### Change what the bot knows
+The common questions are answered from `answers.py`, in English, Amharic and Afaan Oromo, without using the AI. Other facts for the AI are in `INFO` in `app.py`. After a change, run `pnpm test`.
+
+### Admin page
+School staff open `/admin` and sign in with `ADMIN_CODE`. The public page does not link to it. Never write the passcode in the code or in a commit message, because this repository is public.
 
 ---
 
@@ -68,6 +80,9 @@ You can publish this website live to the world in less than 5 minutes using **Re
    - Scroll down to **Environment Variables** and add:
      - Key: `GROQ`
      - Value: `gsk_your_groq_api_key_here`
+     - Key: `ADMIN_CODE`, value: your own admin passcode (at least 8 characters)
+     - Key: `SECRET_KEY`, value: any long random text
+     - Key: `REDIS_URL`, value: the `rediss://` address of your Upstash Redis database. Without it, Render erases all complaints whenever the site restarts.
    - Click **Create Web Service**.
 
 Render will deploy your site and provide a public URL (e.g., `https://astu-special-school.onrender.com`) that anyone in the world can visit!

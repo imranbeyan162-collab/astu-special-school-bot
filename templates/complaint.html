@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block title %}Submit a complaint | ASTU Special School{% endblock %}
+
+{% block main %}
+<div class="sheet">
+  <form id="complaintForm" novalidate>
+    <h1>Submit a complaint</h1>
+    <p class="lead">A suggestion is welcome too. Only the school administration reads this, and you don't have to give your name.</p>
+
+    <div class="field">
+      <label for="category">What is it about?</label>
+      <select id="category" name="category" required data-error="Choose what it is about.">
+        <option value="">Choose one</option>
+        {% for value, label in categories %}
+        <option value="{{ value }}">{{ label }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="field">
+      <label for="subject">Short title</label>
+      <input id="subject" name="subject" type="text" maxlength="120" required autocomplete="off" data-error="Write a short title.">
+    </div>
+    <div class="field">
+      <label for="message">What happened?</label>
+      <textarea id="message" name="message" rows="6" maxlength="5000" required data-error="Tell the school what happened."></textarea>
+    </div>
+
+    <fieldset>
+      <legend>About you <span>Leave this empty to stay anonymous</span></legend>
+      <div class="field-pair">
+        <div class="field">
+          <label for="student_name">Name</label>
+          <input id="student_name" name="student_name" type="text" maxlength="100" autocomplete="name">
+        </div>
+        <div class="field">
+          <label for="grade_section">Grade and section</label>
+          <input id="grade_section" name="grade_section" type="text" maxlength="60" autocomplete="off" placeholder="11-A">
+        </div>
+      </div>
+      <div class="field">
+        <label for="contact_info">Phone or Telegram</label>
+        <input id="contact_info" name="contact_info" type="text" maxlength="120" autocomplete="off">
+      </div>
+    </fieldset>
+
+    <p class="form-error" id="formError" role="alert" hidden></p>
+    <button type="submit" class="button button-large" id="sendComplaint">Send complaint</button>
+  </form>
+
+  <section id="sent" tabindex="-1" hidden>
+    <h1>Your complaint was sent</h1>
+    <p class="lead">This is your private code. Save it now: it is the only way to read the school's reply.</p>
+    <p class="code" id="code"></p>
+    <div class="actions">
+      <button type="button" class="button button-large" id="copyCode">Copy the code</button>
+      <a class="button-quiet button-large" id="toReply" href="/reply">Check for a reply</a>
+    </div>
+  </section>
+</div>
+{% endblock %}
+
+{% block scripts %}<script type="module" src="/static/js/complaint.js?v=6"></script>{% endblock %}

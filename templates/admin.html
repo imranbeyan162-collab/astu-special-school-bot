@@ -766,6 +766,11 @@
 
     <!-- View 2: Complaints Dashboard (If authenticated) -->
     <div id="dashboardView" style="display: {{ 'block' if authenticated else 'none' }};">
+      {% if storage_is_temporary %}
+      <p role="alert" style="padding: 12px 16px; margin-bottom: 16px; border: 1px solid #f59e0b; border-radius: 8px; color: #fcd34d;">
+        Complaints are not being saved permanently. REDIS_URL is missing on the server, so they will be erased when the site restarts.
+      </p>
+      {% endif %}
       
       <div class="dashboard-header">
         <div class="header-row">
@@ -1008,9 +1013,11 @@
             activeComplaints = data.complaints;
             updateStats(data.stats);
             renderComplaints(activeComplaints);
+          } else {
+            showToast(data.error || 'Could not load the complaints.', 'error');
           }
         } catch (err) {
-          console.error('Failed to load complaints', err);
+          showToast('Could not load the complaints. Check your connection.', 'error');
         }
       }
 
