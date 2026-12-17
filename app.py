@@ -5,8 +5,9 @@ import hashlib
 import hmac
 import secrets
 import sqlite3
+import sys
 from datetime import datetime, timedelta, timezone
-from flask import Flask, request, jsonify, render_template, session, Response
+from flask import Flask, abort, jsonify, redirect, render_template, request, session, Response
 from dotenv import load_dotenv
 from redis.exceptions import RedisError
 
@@ -22,6 +23,14 @@ app = Flask(__name__)
 
 ON_RENDER = bool(os.getenv("RENDER"))
 ONLINE = ON_RENDER or bool(os.getenv("VERCEL"))
+
+# One project, two websites. SITE=admin starts the school's admin website; anything
+# else starts the student website. They meet only in the Redis database (REDIS_URL).
+# On your own computer: "python app.py" and "python app.py admin".
+RUN_AS_ADMIN = __name__ == "__main__" and sys.argv[1:] == ["admin"]
+SITE = "admin" if RUN_AS_ADMIN or os.getenv("SITE", "").strip().lower() == "admin" else "student"
+STUDENT_SITE_URL = os.getenv("STUDENT_SITE_URL", "").strip() or (
+    "https://astu-special-school-bot.vercel.app" if ONLINE else "http://localhost:5000")
 ETHIOPIA = timezone(timedelta(hours=3))  # Render's own clock runs on UTC
 DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "complaints.db")
 
@@ -29,8 +38,13 @@ DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "complaints.d
 # Complaint storage
 # ==============================================================================
 store = open_store(os.getenv("REDIS_URL", "").strip(), DB_PATH)
-if ONLINE and not store.permanent:
-    print("WARNING: REDIS_URL is not set. All complaints will be erased when this service restarts.")
+
+def connected():
+    """False online without Redis: a complaint sent there would never reach the school."""
+    return store.permanent or not ONLINE
+
+if not connected():
+    print("WARNING: REDIS_URL is not set, so the two websites are not connected and complaints are switched off.")
 
 @app.errorhandler(RedisError)
 @app.errorhandler(sqlite3.Error)
@@ -69,7 +83,7 @@ def read_secret_key():
         print(f"Could not read the saved session key, using a temporary one: {type(error).__name__}")
         return secrets.token_hex(32)
 
-ADMIN_CODE = read_admin_code()
+ADMIN_CODE = read_admin_code() if SITE == "admin" else None
 app.secret_key = read_secret_key()
 app.config.update(
     SESSION_COOKIE_HTTPONLY=True,
@@ -85,6 +99,27 @@ def admin_stamp():
 
 def is_admin():
     return ADMIN_CODE is not None and hmac.compare_digest(str(session.get("admin", "")), admin_stamp())
+
+# ==============================================================================
+# Keeping the two websites apart
+# ==============================================================================
+SHARED_ADDRESSES = ("/", "/api/health", "/static/<path:filename>")
+
+@app.before_request
+def keep_the_websites_apart():
+    address = request.url_rule.rule if request.url_rule else ""
+    for_admin = address == "/admin" or address.startswith("/api/admin/")
+    if address not in SHARED_ADDRESSES and for_admin != (SITE == "admin"):
+        abort(404)
+
+@app.after_request
+def protect_the_admin_website(response):
+    if SITE == "admin":
+        response.headers["X-Robots-Tag"] = "noindex, nofollow"
+        response.headers["X-Frame-Options"] = "DENY"
+        if not request.path.startswith("/static/"):
+            response.headers["Cache-Control"] = "no-store"
+    return response
 
 # ==============================================================================
 # Request helpers
@@ -198,6 +233,9 @@ COMPLAINT_CATEGORIES = (
 
 @app.route("/")
 def index():
+    if SITE == "admin":
+        return render_template("admin.html", authenticated=is_admin(), connected=connected(),
+                               student_site=STUDENT_SITE_URL)
     return render_template("index.html", languages=LANGUAGES, home=HOME)
 
 @app.route("/complaint")
@@ -219,7 +257,7 @@ def health():
     except (RedisError, sqlite3.Error) as error:
         print(f"Health check: storage is unreachable: {type(error).__name__}")
         storage = "unreachable"
-    return jsonify({"status": "online", "school": "ASTU Special School", "storage": storage})
+    return jsonify({"status": "online", "school": "ASTU Special School", "site": SITE, "storage": storage})
 
 @app.route("/api/chat", methods=["POST"])
 def chat():
@@ -257,6 +295,9 @@ def chat():
 # ==============================================================================
 @app.route("/api/complaints", methods=["POST"])
 def submit_complaint():
+    if not connected():
+        return jsonify({"error": "We can't receive complaints here yet. Please contact the school on 022 211 8846 or on Telegram at @ASTU_SPS."}), 503
+
     data = read_json()
     complaint = {
         "created_at": datetime.now(ETHIOPIA).strftime("%Y-%m-%d %H:%M:%S"),
@@ -322,18 +363,11 @@ def track_complaint():
     })
 
 # ==============================================================================
-# Admin page (separate page, not linked from the public site)
+# Admin website
 # ==============================================================================
 @app.route("/admin")
-def admin_page():
-    response = app.make_response(render_template(
-        "admin.html",
-        authenticated=is_admin(),
-        storage_is_temporary=ONLINE and not store.permanent,
-    ))
-    response.headers["X-Robots-Tag"] = "noindex, nofollow"
-    response.headers["Cache-Control"] = "no-store"
-    return response
+def old_admin_address():
+    return redirect("/")
 
 @app.route("/api/admin/login", methods=["POST"])
 def admin_login():
@@ -439,11 +473,7 @@ def export_complaints():
                     headers={"Content-Disposition": f"attachment;filename={filename}"})
 
 if __name__ == "__main__":
-    port = int(os.getenv("PORT", 5000))
+    port = int(os.getenv("PORT", 5000)) + (1 if RUN_AS_ADMIN else 0)
     debug_mode = os.getenv("FLASK_DEBUG", "false").lower() == "true"
-    print("=" * 60)
-    print("ASTU Special School AI Assistant")
-    print(f"Chatbot running at:     http://localhost:{port}")
-    print(f"Admin page running at:  http://localhost:{port}/admin")
-    print("=" * 60)
+    print(f"ASTU Special School, {SITE} website: http://localhost:{port}")
     app.run(host="0.0.0.0", port=port, debug=debug_mode)

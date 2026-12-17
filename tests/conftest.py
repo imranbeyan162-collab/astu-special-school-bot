@@ -1,4 +1,7 @@
+import importlib.util
 import os
+import pathlib
+import sys
 import tempfile
 
 import fakeredis
@@ -24,12 +27,31 @@ def store(request, tmp_path):
     return storage.RedisStore(fakeredis.FakeRedis(decode_responses=True))
 
 
+def _start_website(site):
+    """Load app.py the way one of the two live websites does."""
+    os.environ["SITE"] = site
+    name = f"{site}_website"
+    spec = importlib.util.spec_from_file_location(name, pathlib.Path(__file__).parent.parent / "app.py")
+    sys.modules[name] = module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+STUDENT, ADMIN = _start_website("student"), _start_website("admin")
+
+
 @pytest.fixture
 def web(store, monkeypatch):
-    """The app module, using a fresh empty store."""
-    import app as app_module
-    monkeypatch.setattr(app_module, "store", store)
-    return app_module
+    """The student website, using a fresh empty store."""
+    monkeypatch.setattr(STUDENT, "store", store)
+    return STUDENT
+
+
+@pytest.fixture
+def office(store, monkeypatch):
+    """The admin website, connected to the same store."""
+    monkeypatch.setattr(ADMIN, "store", store)
+    return ADMIN
 
 
 @pytest.fixture
@@ -38,8 +60,14 @@ def client(web):
 
 
 @pytest.fixture
-def admin(web):
-    signed_in = web.app.test_client()
+def stranger(office):
+    """Someone who opens the admin website without signing in."""
+    return office.app.test_client()
+
+
+@pytest.fixture
+def admin(office):
+    signed_in = office.app.test_client()
     assert signed_in.post("/api/admin/login", json={"code": TEST_ADMIN_CODE}).status_code == 200
     return signed_in
 

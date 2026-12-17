@@ -3,6 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "start": "uv run --no-project --with-requirements requirements.txt python app.py",
+    "admin": "uv run --no-project --with-requirements requirements.txt python app.py admin",
     "test": "uv run --no-project --with-requirements requirements-dev.txt python -m pytest && node --test tests/format.test.mjs"
   }
 }

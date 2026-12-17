@@ -16,8 +16,8 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
     ("post", "/api/admin/complaints/ASTU-2222-2222/update"),
     ("delete", "/api/admin/complaints/ASTU-2222-2222"),
 ])
-def test_admin_actions_need_sign_in(client, method, url):
-    assert getattr(client, method)(url).status_code == 401
+def test_admin_actions_need_sign_in(stranger, method, url):
+    assert getattr(stranger, method)(url).status_code == 401
 
 
 def test_sign_out(admin):
@@ -25,36 +25,36 @@ def test_sign_out(admin):
     assert admin.get("/api/admin/complaints").status_code == 401
 
 
-def test_wrong_passcode_is_blocked_after_eight_tries(client):
-    codes = [client.post("/api/admin/login", json={"code": f"guess{i}"}).status_code for i in range(9)]
+def test_wrong_passcode_is_blocked_after_eight_tries(stranger):
+    codes = [stranger.post("/api/admin/login", json={"code": f"guess{i}"}).status_code for i in range(9)]
     assert codes == [401] * 8 + [429]
-    assert client.post("/api/admin/login", json={"code": TEST_ADMIN_CODE}).status_code == 429
+    assert stranger.post("/api/admin/login", json={"code": TEST_ADMIN_CODE}).status_code == 429
 
 
 @pytest.mark.parametrize("code", ["", "astu ss2026", "ASTU SS2026", "short"])
-def test_unsafe_passcodes_are_refused(web, monkeypatch, code):
+def test_unsafe_passcodes_are_refused(office, monkeypatch, code):
     monkeypatch.setenv("ADMIN_CODE", code)
-    assert web.read_admin_code() is None
+    assert office.read_admin_code() is None
 
 
-def test_sign_in_is_off_without_a_passcode(web, client, admin, monkeypatch):
-    monkeypatch.setattr(web, "ADMIN_CODE", None)
-    assert client.post("/api/admin/login", json={"code": ""}).status_code == 503
+def test_sign_in_is_off_without_a_passcode(office, stranger, admin, monkeypatch):
+    monkeypatch.setattr(office, "ADMIN_CODE", None)
+    assert stranger.post("/api/admin/login", json={"code": ""}).status_code == 503
     assert admin.get("/api/admin/complaints").status_code == 401
 
 
-def test_changing_the_passcode_signs_everyone_out(web, admin, monkeypatch):
-    monkeypatch.setattr(web, "ADMIN_CODE", "a-brand-new-passcode")
+def test_changing_the_passcode_signs_everyone_out(office, admin, monkeypatch):
+    monkeypatch.setattr(office, "ADMIN_CODE", "a-brand-new-passcode")
     assert admin.get("/api/admin/complaints").status_code == 401
 
 
-def test_cookie_signed_with_the_old_public_key_is_refused(web, client):
-    original = web.app.secret_key
-    web.app.secret_key = "astu_special_school_2026_complaint_key_xyz987"
-    forged = SecureCookieSessionInterface().get_signing_serializer(web.app).dumps({"is_admin": True, "admin": "x"})
-    web.app.secret_key = original
-    client.set_cookie("session", forged)
-    assert client.get("/api/admin/complaints").status_code == 401
+def test_cookie_signed_with_the_old_public_key_is_refused(office, stranger):
+    original = office.app.secret_key
+    office.app.secret_key = "astu_special_school_2026_complaint_key_xyz987"
+    forged = SecureCookieSessionInterface().get_signing_serializer(office.app).dumps({"is_admin": True, "admin": "x"})
+    office.app.secret_key = original
+    stranger.set_cookie("session", forged)
+    assert stranger.get("/api/admin/complaints").status_code == 401
 
 
 @pytest.mark.parametrize("render, seen", [(True, "9.9.9.9"), (False, "1.2.3.4")])
@@ -70,11 +70,12 @@ def test_nobody_can_replace_the_ai_key(client):
     assert client.post("/api/settings/key", json={"api_key": "gsk_" + "x" * 30}).status_code == 404
 
 
-def test_health_shows_nothing_private(client, store):
-    expected = {"status": "online", "school": "ASTU Special School",
-                "storage": "permanent" if store.permanent else "temporary"}
-    assert client.get("/api/health").get_json() == expected
-    assert client.post("/api/health").get_json() == expected
+def test_health_shows_nothing_private(client, stranger, store):
+    for website, site in ((client, "student"), (stranger, "admin")):
+        expected = {"status": "online", "school": "ASTU Special School", "site": site,
+                    "storage": "permanent" if store.permanent else "temporary"}
+        assert website.get("/api/health").get_json() == expected
+        assert website.post("/api/health").get_json() == expected
 
 
 def test_health_still_answers_when_storage_is_down(client, web, monkeypatch):
@@ -105,8 +106,36 @@ def test_bot_does_not_know_the_admin_address(web):
     assert "/admin" not in web.SYSTEM_PROMPT and "admin portal" not in web.SYSTEM_PROMPT.lower()
 
 
-def test_admin_page_is_hidden_from_search_engines(client):
-    assert "noindex" in client.get("/admin").headers["X-Robots-Tag"]
+def test_admin_website_is_hidden_from_search_engines_and_other_sites(stranger):
+    response = stranger.get("/")
+    assert "noindex" in response.headers["X-Robots-Tag"]
+    assert response.headers["X-Frame-Options"] == "DENY"
+    assert response.headers["Cache-Control"] == "no-store"
+
+
+def test_student_website_has_no_admin_part(client, web):
+    """Every admin address, also ones added later, must not exist on the student website."""
+    assert web.ADMIN_CODE is None
+    admin_rules = [rule for rule in web.app.url_map.iter_rules() if "admin" in rule.rule]
+    assert len(admin_rules) >= 7
+    for rule in admin_rules:
+        url = rule.rule.replace("<ticket_id>", "ASTU-2222-2222")
+        for method in rule.methods - {"OPTIONS", "HEAD"}:
+            assert client.open(url, method=method).status_code == 404, url
+    for trick in ("//api/admin/complaints", "/api/admin/../admin/complaints", "/%61dmin", "/api/%61dmin/complaints"):
+        assert client.get(trick, follow_redirects=True).status_code == 404, trick
+
+
+def test_admin_website_has_no_student_part(stranger):
+    for url in ("/complaint", "/reply"):
+        assert stranger.get(url).status_code == 404
+    for url in ("/api/chat", "/api/complaints", "/api/complaints/track"):
+        assert stranger.post(url, json={"message": "hello"}).status_code == 404
+
+
+def test_admin_website_opens_on_its_first_page(stranger):
+    assert stranger.get("/").status_code == 200
+    assert stranger.get("/admin").headers["Location"] == "/"
 
 
 def test_old_passcode_is_gone_from_the_project():

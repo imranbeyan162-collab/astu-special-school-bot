@@ -714,9 +714,9 @@
     </div>
 
     <div class="nav-actions">
-      <a href="/" class="btn-secondary" title="Return to Student AI Bot">
+      <a href="{{ student_site }}" class="btn-secondary" title="Open the student website">
         <i class="fa-solid fa-comments"></i>
-        <span>Student Bot</span>
+        <span>Student website</span>
       </a>
       <button id="logoutBtn" class="btn-secondary" style="display: {{ 'inline-flex' if authenticated else 'none' }};" title="Log out of admin session">
         <i class="fa-solid fa-arrow-right-from-bracket"></i>
@@ -766,9 +766,9 @@
 
     <!-- View 2: Complaints Dashboard (If authenticated) -->
     <div id="dashboardView" style="display: {{ 'block' if authenticated else 'none' }};">
-      {% if storage_is_temporary %}
+      {% if not connected %}
       <p role="alert" style="padding: 12px 16px; margin-bottom: 16px; border: 1px solid #f59e0b; border-radius: 8px; color: #fcd34d;">
-        Complaints are not being saved permanently. REDIS_URL is missing on the server, so they will be erased when the site restarts.
+        This website is not connected to the student website yet, so no complaints can arrive. Set REDIS_URL to the same address on both websites.
       </p>
       {% endif %}
       

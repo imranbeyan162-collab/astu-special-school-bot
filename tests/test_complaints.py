@@ -55,9 +55,10 @@ def test_required_fields(client, missing):
 
 
 @pytest.mark.parametrize("body", ["not json", "[1, 2]", "null", '{"subject": 5}'])
-def test_broken_requests_do_not_crash(client, body):
-    for url in ("/api/complaints", "/api/complaints/track", "/api/chat", "/api/admin/login"):
-        status = client.post(url, data=body, content_type="application/json").status_code
+def test_broken_requests_do_not_crash(client, stranger, body):
+    for website, url in ((client, "/api/complaints"), (client, "/api/complaints/track"),
+                         (client, "/api/chat"), (stranger, "/api/admin/login")):
+        status = website.post(url, data=body, content_type="application/json").status_code
         assert status in (400, 401), url
 
 
@@ -131,3 +132,19 @@ def test_student_is_told_when_saving_fails(client, web, monkeypatch):
     assert response.status_code == 503
     assert "success" not in response.get_json()
     assert "upstash" not in response.get_data(as_text=True)
+
+
+def test_no_code_is_given_when_the_websites_are_not_connected(client, web, admin, office, store, monkeypatch):
+    """Online without Redis a complaint would be lost, so the student must not get a code for it."""
+    monkeypatch.setattr(web, "ONLINE", True)
+    monkeypatch.setattr(office, "ONLINE", True)
+    response = client.post("/api/complaints", json={"category": "a", "subject": "b", "message": "c"})
+    page = admin.get("/").get_data(as_text=True)
+    if store.permanent:
+        assert response.status_code == 201
+        assert "not connected" not in page
+    else:
+        assert response.status_code == 503
+        assert "ticket_id" not in response.get_json() and "022 211 8846" in response.get_json()["error"]
+        assert store.all() == []
+        assert "not connected" in page
