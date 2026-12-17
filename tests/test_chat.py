@@ -128,3 +128,15 @@ def test_language_detection():
     assert answers.detect_language("Where is the school? Mana") == "om"
     assert answers.detect_language("What grades are there?") == "en"
     assert answers.detect_language("director ማን ነው") == "am"
+
+
+@pytest.mark.parametrize("fact", [
+    "Adama, Ethiopia", "Adama Science and Technology University", "secondary school", "non-boarding",
+    "academic excellence", "talented students", "competitive", "learn from one another", "exchange knowledge",
+    "science and technology", "critical thinking", "problem solving", "collaboration", "discipline",
+    "healthy academic competition", "student development",
+    "Mr. Garedew Jima", "Mr. Mekonen Kebede", "022 211 8846", "astuss@gmail.com", "@ASTU_SPS",
+    "@GTRXBomerance", "@Fear_NF",
+])
+def test_the_ai_is_told_every_fact_the_school_gave(web, fact):
+    assert fact.lower() in web.SYSTEM_PROMPT.lower()
