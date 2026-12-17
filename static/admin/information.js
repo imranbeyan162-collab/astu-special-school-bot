@@ -3,6 +3,7 @@ import { friendlyDate } from '../js/dates.js';
 
 const $ = (id) => document.getElementById(id);
 const INFORMATION = '/api/admin/information';
+const TELEGRAM = '/api/admin/telegram';
 const FACTS = [['director', 'Director'], ['vice_director', 'Vice director'], ['phone', 'Phone'], ['email', 'Email'], ['telegram', 'Telegram']];
 
 const LANGUAGES = [['en', 'English'], ['am', 'Amharic'], ['om', 'Afaan Oromo']];
@@ -20,6 +21,16 @@ function element(tag, className, text) {
 
 // The page
 
+function rowButton(label, note, action) {
+  const button = element('button', 'plain-link', label);
+  button.type = 'button';
+  button.setAttribute('aria-label', `${label}: ${note.text.slice(0, 60)}`);
+  button.addEventListener('click', action);
+  return button;
+}
+
+const isPost = (item) => item.id.startsWith('post:');
+
 function savedRow(note) {
   const row = document.createElement('li');
   const text = element('div', '', '');
@@ -33,13 +44,45 @@ function savedRow(note) {
     text.append(more);
   }
   const end = element('div', 'saved-end', '');
-  const edit = element('button', 'plain-link', 'Edit');
-  edit.type = 'button';
-  edit.setAttribute('aria-label', `Edit: ${note.text.slice(0, 60)}`);
-  edit.addEventListener('click', () => openNote(note));
-  end.append(element('span', 'meta', friendlyDate(note.added)), edit);
+  end.append(element('span', 'meta', friendlyDate(note.added)));
+  if (!isPost(note) || note.versions) end.append(rowButton(isPost(note) ? 'Correct' : 'Edit', note, () => openNote(note)));
   row.append(text, end);
   return row;
+}
+
+function postRow(post) {
+  const row = savedRow(post);
+  row.className = post.hidden ? 'post is-hidden' : 'post';
+  if (post.text.length > 260 || post.text.split('\n').length > 4) {
+    const more = rowButton('Show all', post, () => {
+      more.textContent = row.classList.toggle('is-open') ? 'Show less' : 'Show all';
+    });
+    row.querySelector('.saved-text').after(more);
+  }
+  row.querySelector('.saved-end').append(rowButton(post.hidden ? 'Use again' : 'Hide', post, () => change(
+    `${TELEGRAM}/posts/${post.id}`,
+    { method: 'POST', body: { hidden: !post.hidden } },
+  )));
+  return row;
+}
+
+function drawState() {
+  const { telegram, facts } = known;
+  const posts = known.items.filter(isPost);
+  $('telegramState').textContent = telegram
+    ? `Connected to ${facts.telegram}. Last checked ${friendlyDate(telegram.checked)}. The bot knows ${posts.filter((post) => !post.hidden).length} posts from the last 3 months. It can't read words inside photos.`
+    : 'Connect the school\'s Telegram channel, and the bot also knows what you posted in the last 3 months. New posts are added by themselves.';
+}
+
+function drawTelegram() {
+  const { telegram, facts } = known;
+  $('telegram').hidden = false;
+  $('checkTelegram').textContent = telegram ? 'Check now' : `Connect ${facts.telegram}`;
+  drawState();
+  setError($('telegramError'), telegram?.problem ?? '');
+  $('posts').replaceChildren(...known.items.filter(isPost).map(postRow));
+  $('disconnect').hidden = !telegram;
+  $('disconnect').textContent = 'Disconnect Telegram';
 }
 
 function draw() {
@@ -48,8 +91,10 @@ function draw() {
     line.append(element('dt', '', label), element('dd', '', known.facts[name]));
     return line;
   }));
-  $('saved').replaceChildren(...known.notes.map(savedRow));
-  $('nothing').hidden = known.notes.length > 0;
+  const notes = known.items.filter((item) => !isPost(item));
+  $('saved').replaceChildren(...notes.map(savedRow));
+  $('nothing').hidden = notes.length > 0;
+  drawTelegram();
 }
 
 async function load() {
@@ -71,19 +116,19 @@ async function readNew() {
   if (reading) return;
   reading = true;
   try {
-    let left = known.notes.filter((note) => !note.ready).length;
+    let left = known.items.filter((note) => !note.ready).length;
     while (left) {
       showReading('The AI is reading the new information…');
       const { waiting } = await request(`${INFORMATION}/read`, { method: 'POST' });
       await load();
-      const now = known.notes.filter((note) => !note.ready).length;
+      const now = known.items.filter((note) => !note.ready).length;
       if (waiting >= left && now >= left) {
         showReading('The bot already uses the new information, but the AI is too busy to translate it now. It tries again the next time this page is opened.');
         return;
       }
       left = now;
     }
-    showReading(known.translates || !known.notes.length ? ''
+    showReading(known.translates || !known.items.length ? ''
       : 'Translation is not switched on yet, so answers in another language can contain wrong words. Add GEMINI_API_KEY in this website\'s settings.');
   } catch {
     showReading('');
@@ -101,6 +146,34 @@ async function refresh() {
   }
   readNew();
 }
+
+// Telegram
+
+async function change(url, options, button) {
+  if (button) button.disabled = true;
+  setError($('telegramError'), '');
+  try {
+    await request(url, options);
+    await refresh();
+  } catch (error) {
+    setError($('telegramError'), error.message);
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+
+$('checkTelegram').addEventListener('click', () => {
+  $('telegramState').textContent = 'Reading the channel…';
+  change(TELEGRAM, { method: 'POST' }, $('checkTelegram')).then(drawState);
+});
+
+$('disconnect').addEventListener('click', () => {
+  if ($('disconnect').textContent === 'Disconnect Telegram') {
+    $('disconnect').textContent = 'Yes, disconnect it';
+    return;
+  }
+  change(TELEGRAM, { method: 'DELETE' }, $('disconnect'));
+});
 
 // Saving
 
@@ -163,7 +236,10 @@ $('noteText').addEventListener('input', showTranslations);
 
 function openNote(note) {
   editing = note;
+  $('noteTitle').textContent = isPost(note) ? 'Correct the translation' : 'Change this information';
   $('noteText').value = note.text;
+  $('noteText').readOnly = isPost(note);
+  $('deleteNote').hidden = isPost(note);
   for (const field of $('translations').querySelectorAll('[data-language]')) {
     const { language } = field.dataset;
     field.hidden = language === note.language;
@@ -204,6 +280,10 @@ $('noteForm').addEventListener('submit', (event) => {
   event.preventDefault();
   const versions = Object.fromEntries([...$('translations').querySelectorAll('[data-language]:not([hidden])')]
     .map((field) => [field.dataset.language, field.querySelector('textarea').value]));
+  if (isPost(editing)) {
+    send($('noteForm'), 'Saved. The bot knows it now.', `${TELEGRAM}/posts/${editing.id}`, { method: 'POST', body: { versions } });
+    return;
+  }
   send($('noteForm'), 'Saved. The bot knows it now.', `${INFORMATION}/notes`,
     { method: 'POST', body: { id: editing.id, text: $('noteText').value, versions } });
 });

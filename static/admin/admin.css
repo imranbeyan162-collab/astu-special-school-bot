@@ -128,6 +128,10 @@
 .saved summary { width: fit-content; padding: 4px 0; cursor: pointer; }
 .saved summary:hover { color: var(--text); }
 .saved details p { margin: 6px 0 10px; white-space: pre-line; overflow-wrap: anywhere; }
+#telegramState { margin-bottom: 16px; }
+.post .saved-text { max-height: 4lh; overflow: hidden; }
+.post.is-open .saved-text { max-height: none; }
+.is-hidden .saved-text { color: var(--muted); text-decoration: line-through; }
 .saved-end { display: flex; align-items: baseline; gap: 20px; align-self: start; }
 .saved-end button { padding: 0; color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
 

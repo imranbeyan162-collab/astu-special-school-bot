@@ -35,6 +35,17 @@
     </div>
     <dl class="facts" id="facts"></dl>
   </section>
+
+  <section id="telegram" hidden>
+    <div class="board-head">
+      <h2>Telegram</h2>
+      <button type="button" class="button-quiet" id="checkTelegram">Connect</button>
+    </div>
+    <p class="note" id="telegramState"></p>
+    <p class="form-error" id="telegramError" role="alert" hidden></p>
+    <ul class="saved" id="posts"></ul>
+    <button type="button" class="plain-link delete" id="disconnect" hidden>Disconnect Telegram</button>
+  </section>
 </div>
 
 <dialog class="box box-wide" id="factsBox" aria-labelledby="factsTitle">
@@ -77,4 +88,4 @@
 </dialog>
 {% endblock %}
 
-{% block scripts %}<script type="module" src="/static/admin/information.js?v=2"></script>{% endblock %}
+{% block scripts %}<script type="module" src="/static/admin/information.js?v=3"></script>{% endblock %}

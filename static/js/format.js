@@ -10,12 +10,31 @@ function escapeHtml(text) {
 }
 
 // One pass, so an email address is never mistaken for a Telegram name.
-const LINKS = /(https?:\/\/[^\s<>&]+[^\s<>&.,;:!?)\]])|([\w.+-]+@[\w-]+\.[\w.-]*\w)|(?<![\w@/])@(\w{4,32})|(?<!\d)((?:\+251[ -]?|0)\d(?:[ -]?\d){8})(?!\d)/g;
+// The text is already escaped, so "&" in a web address is written "&amp;".
+const URL = String.raw`https?:\/\/(?:[^\s<>&]|&amp;)*[^\s<>&.,;:!?)\]*]`;
+const LINKS = new RegExp([
+  String.raw`\[([^\]]+)\]\((${URL})\)`,
+  `(${URL})`,
+  String.raw`([\w.+-]+@[\w-]+\.[\w.-]*\w)`,
+  String.raw`(?<![\w@/])@(\w{4,32})`,
+  String.raw`(?<!\d)((?:\+251[ -]?|0)\d(?:[ -]?\d){8})(?!\d)`,
+].join('|'), 'g');
+
+function webLink(address, label) {
+  return `<a href="${address}" target="_blank" rel="noopener">${label}</a>`;
+}
+
+// "https://docs.google.com/forms/d/e/1FAIpQLSe…" is shown as "docs.google.com/…".
+function shortAddress(address) {
+  const short = address.replace(/^https?:\/\/(?:www\.)?/, '').replace(/\/$/, '');
+  return short.length > 40 ? `${short.split('/')[0]}/…` : short;
+}
 
 function formatInline(text) {
   return escapeHtml(text)
-    .replace(LINKS, (match, url, email, telegram, phone) => {
-      if (url) return `<a href="${url}" target="_blank" rel="noopener">${url}</a>`;
+    .replace(LINKS, (match, label, labelled, url, email, telegram, phone) => {
+      if (labelled) return webLink(labelled, /^https?:/.test(label) ? shortAddress(label) : label);
+      if (url) return webLink(url, shortAddress(url));
       if (email) return `<a href="mailto:${email}">${email}</a>`;
       if (telegram) return `<a href="https://t.me/${telegram}" target="_blank" rel="noopener">@${telegram}</a>`;
       return `<a href="tel:+251${phone.replace(/\D/g, '').replace(/^(?:251|0)/, '')}">${phone}</a>`;

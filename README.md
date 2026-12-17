@@ -55,6 +55,8 @@ This needs [uv](https://docs.astral.sh/uv/), which finds Python and the test too
 ### Change what the bot knows
 The school does this itself on the admin website, under **School information**: one open box for any text in English, Amharic or Afaan Oromo, and a small box with the director, phone, email and Telegram. The bot uses a change at once. With a `GEMINI_API_KEY`, every text is also translated into the other two languages, and the school can correct the translation.
 
+The school can also connect its public Telegram channel there. The bot then knows the text of every post from the last 3 months (not words inside photos or PDF files), and the school can hide a post. New, changed and deleted posts are noticed by themselves: when someone opens the student website, it checks Telegram in the background, at most once every 15 minutes. If you want it to check without visitors too, let any timer send a POST request to `/api/refresh`.
+
 The basic facts are in the code. The common questions are answered from `answers.py`, in English, Amharic and Afaan Oromo, without using the AI. Other facts for the AI are in `INFO` in `app.py`. After a change, run `pnpm test`.
 
 ### The two websites
@@ -76,7 +78,7 @@ They are connected only through the Redis database, so both need the same `REDIS
 | Setting | Student website | Admin website |
 |---|---|---|
 | `GROQ_API_KEY` | your Groq key | the same key |
-| `GEMINI_API_KEY` | not needed | your free key from [Google AI Studio](https://aistudio.google.com/apikey), for translations |
+| `GEMINI_API_KEY` | the same key | your free key from [Google AI Studio](https://aistudio.google.com/apikey), for translations |
 | `REDIS_URL` | the `rediss://` address | the same address |
 | `SITE` | leave it out | `admin` |
 | `ADMIN_CODE` | leave it out | your passcode, at least 8 characters |

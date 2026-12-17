@@ -150,6 +150,15 @@ class SqliteStore:
             count, expires = self._hits.get(key, (0, now + seconds))
             self._hits[key] = (count + 1, expires)
 
+    def claim(self, key, seconds):
+        """True only for the first one who asks in this many seconds."""
+        with self._lock:
+            now = time.time()
+            if self._hits.get(f"claim:{key}", (0, 0))[1] > now:
+                return False
+            self._hits[f"claim:{key}"] = (1, now + seconds)
+            return True
+
 
 class RedisStore:
     """Complaints live in three hashes, each keyed by ticket code.
@@ -242,6 +251,10 @@ class RedisStore:
         pipe.set(f"astu:hits:{key}", 0, ex=seconds, nx=True)
         pipe.incr(f"astu:hits:{key}")
         pipe.execute()
+
+    def claim(self, key, seconds):
+        """True only for the first one who asks in this many seconds."""
+        return bool(self.client.set(f"astu:claim:{key}", 1, ex=seconds, nx=True))
 
 
 def open_store(redis_url, sqlite_path):

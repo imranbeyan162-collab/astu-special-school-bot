@@ -118,3 +118,6 @@ document.querySelectorAll('[data-language]').forEach((button) => {
 });
 
 newChat.addEventListener('click', startAgain);
+
+// Looks for new posts on the school's Telegram. The server does it at most every 15 minutes.
+fetch('/api/refresh', { method: 'POST' }).catch(() => {});

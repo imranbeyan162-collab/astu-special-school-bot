@@ -5,6 +5,7 @@ import json
 import hashlib
 import hmac
 import posixpath
+import re
 import secrets
 import sqlite3
 import sys
@@ -17,6 +18,7 @@ from dotenv import load_dotenv
 from redis.exceptions import RedisError
 
 import information
+import telegram
 from answers import HOME, LANGUAGES, backup_answer, detect_language, language_guide, saved_answer
 from storage import normalize_ticket_id, open_store
 
@@ -109,7 +111,7 @@ def is_admin():
 # ==============================================================================
 # Keeping the two websites apart
 # ==============================================================================
-SHARED_ADDRESSES = ("/", "/api/health", "/static/<path:filename>")
+SHARED_ADDRESSES = ("/", "/api/health", "/api/refresh", "/static/<path:filename>")
 ADMIN_PAGES = ("/admin", "/information")
 OPEN_TO_STRANGERS = ("/api/admin/login", "/api/admin/logout")
 
@@ -272,6 +274,25 @@ def ask_ai(client, messages, models, longest=900):
             print(f"{model} could not answer: {type(e).__name__}: {str(e)[:200]}")
     return None
 
+def hide_links(messages):
+    """The AI makes mistakes when it copies a long web address, so it only sees LINK-1, LINK-2, ..."""
+    addresses = []
+
+    def short_name(match):
+        if match[0] not in addresses:
+            addresses.append(match[0])
+        return f"LINK-{addresses.index(match[0]) + 1}"
+    hidden = [dict(m, content=re.sub(r"https?://[^\s<>()]*[^\s<>().,;:!?]", short_name, m["content"])) for m in messages]
+    if addresses:
+        hidden[0]["content"] += "\n\nLINK-1, LINK-2 and so on stand for web addresses. When you give one, write it exactly like that."
+    return hidden, addresses
+
+def put_links_back(reply, addresses):
+    def address(match):
+        number = int(match[1])
+        return addresses[number - 1] if 0 < number <= len(addresses) else ""
+    return re.sub(r"LINK[-\u2010\u2011 ]?(\d{1,3})", address, reply) if addresses else reply
+
 def get_gemini_key():
     return os.getenv("GEMINI_API_KEY", "").strip().strip("'\"")
 
@@ -302,6 +323,34 @@ def ask_to_read(instructions, texts):
         return ask_gemini(messages)
     client = get_groq_client()
     return ask_ai(client, messages, MODELS, longest=1500) if client else None
+
+# ==============================================================================
+# Staying up to date with the school's Telegram channel
+# ==============================================================================
+def check_telegram():
+    """Returns what went wrong, in words for the school, or an empty text."""
+    channel = information.read(store)[0]["telegram"].lstrip("@")
+    problem = ""
+    try:
+        telegram.update(store, channel)
+    except telegram.CannotRead as error:
+        problem = str(error)
+    store.save_information("telegram", {"checked": time.time(), "problem": problem})
+    return problem
+
+@app.route("/api/refresh", methods=["POST"])
+def refresh():
+    """Opened in the background by the student website. It does something only once every 15 minutes,
+    however often it is called, so it needs no secret. A timer can also call it."""
+    if connected() and store.claim("refresh", 15 * 60):
+        if information.read_all(store)[2] is not None:
+            check_telegram()
+        started, left = time.time(), None
+        while left != 0 and time.time() - started < 30:
+            before, left = left, information.read_new(store, ask_to_read, bool(get_gemini_key()))
+            if left == before:
+                break
+    return jsonify({"status": "ok"})
 
 # ==============================================================================
 # Public pages
@@ -354,7 +403,7 @@ def chat():
 
     # The most common questions are answered from answers.py, without the AI.
     facts, items = school_information()
-    saved = saved_answer(user_message, facts, items)
+    saved = saved_answer(user_message, facts, [item for item in items if information.is_note(item)])
     if saved:
         return jsonify({"reply": saved, "mode": "saved"})
 
@@ -374,9 +423,10 @@ def chat():
     messages.append({"role": "user", "content": user_message})
 
     client = get_groq_client()
+    messages, addresses = hide_links(messages)
     reply = ask_ai(client, messages, models_to_try(detect_language(user_message))) if client else None
     if reply:
-        return jsonify({"reply": reply, "mode": "ai"})
+        return jsonify({"reply": put_links_back(reply, addresses), "mode": "ai"})
     return jsonify({"reply": backup_answer(user_message, facts, items), "mode": "backup"})
 
 # ==============================================================================
@@ -535,19 +585,24 @@ def complaint_is_gone():
 def information_page():
     return admin_page("information.html")
 
+def ethiopian_time(moment):
+    return datetime.fromtimestamp(moment, ETHIOPIA).strftime("%Y-%m-%d %H:%M:%S")
+
 @app.route("/api/admin/information", methods=["GET"])
 def get_information():
-    facts, items = information.read(store)
+    facts, items, connection = information.read_all(store)
     return jsonify({
         "facts": facts,
+        "telegram": connection and {"problem": connection["problem"], "checked": ethiopian_time(connection["checked"])},
         "translates": bool(get_gemini_key()),
-        "notes": [{
+        "items": [{
             "id": item["id"],
             "text": item["text"],
-            "added": datetime.fromtimestamp(item["added"], ETHIOPIA).strftime("%Y-%m-%d %H:%M:%S"),
+            "added": ethiopian_time(item["added"]),
+            "hidden": item.get("hidden", False),
             "language": item.get("language"),
             "versions": item.get("versions"),
-            "ready": information.is_ready(item, bool(get_gemini_key())),
+            "ready": item.get("hidden", False) or information.is_ready(item, bool(get_gemini_key())),
         } for item in items],
     })
 
@@ -579,6 +634,31 @@ def read_new_information():
 @app.route("/api/admin/information/notes/<note_id>", methods=["DELETE"])
 def delete_note(note_id):
     information.delete_note(store, note_id)
+    return jsonify({"success": True})
+
+@app.route("/api/admin/telegram", methods=["POST"])
+def connect_telegram():
+    """Connects the channel in the main facts, or checks it again when it is already connected."""
+    need_connection()
+    was_connected = information.read_all(store)[2] is not None
+    problem = check_telegram()
+    if problem and not was_connected:
+        store.delete_information("telegram")
+        raise information.NotSaved(problem)
+    return jsonify({"success": True})
+
+@app.route("/api/admin/telegram", methods=["DELETE"])
+def disconnect_telegram():
+    telegram.disconnect(store)
+    return jsonify({"success": True})
+
+@app.route("/api/admin/telegram/posts/<post_id>", methods=["POST"])
+def change_post(post_id):
+    data = read_json()
+    if "hidden" in data:
+        information.hide_post(store, post_id, data["hidden"])
+    elif post_id.startswith("post:"):
+        information.correct_translation(store, post_id, data.get("versions"))
     return jsonify({"success": True})
 
 def spreadsheet_safe(value):

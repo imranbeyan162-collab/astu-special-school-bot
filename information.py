@@ -4,6 +4,7 @@
   languages, the panel next to the photo, error messages). They are kept here once,
   so the website can never show two different directors.
 - Notes: anything else, typed into one open box, in any of the three languages.
+- Posts: what the school wrote on its Telegram channel (see telegram.py).
 
 The school's own words are always kept, and used for visitors who write in the same
 language. Google's Gemini translates each text once into the other two languages, and
@@ -12,9 +13,11 @@ test they turned "grey trousers" into "green trousers" and "the gate closes" int
 school opens". They only pick search words, when there is no Gemini key.
 """
 import json
+import random
 import re
 import secrets
 import time
+from datetime import datetime, timedelta, timezone
 
 from languages import LANGUAGES, detect_language
 
@@ -40,11 +43,21 @@ class NotSaved(ValueError):
 # ------------------------------------------------------------------ main facts
 
 def read(store):
-    """The main facts, and everything else the bot may use, newest first."""
+    """The main facts, and the notes and Telegram posts, newest first."""
+    facts, items, _ = read_all(store)
+    return facts, [item for item in items if not item.get("hidden")]
+
+
+def read_all(store):
+    """The same with the hidden posts, and how the Telegram connection is doing (None when not connected)."""
     saved = store.information()
     facts = {**DEFAULT_FACTS, **{k: v for k, v in saved.get("facts", {}).items() if k in DEFAULT_FACTS}}
-    items = [dict(value, id=name) for name, value in saved.items() if name.startswith("note:")]
-    return facts, sorted(items, key=lambda item: item["added"], reverse=True)
+    items = [dict(value, id=name) for name, value in saved.items() if name.startswith(("note:", "post:"))]
+    return facts, sorted(items, key=lambda item: item["added"], reverse=True), saved.get("telegram")
+
+
+def is_note(item):
+    return item["id"].startswith("note:")
 
 
 def phone_link(phone):
@@ -81,7 +94,7 @@ def _weight(text):
 
 def save_note(store, data):
     """Saved as it was typed. The AI reads it afterwards (see read_new), so nobody waits for the AI."""
-    notes = {item["id"]: item for item in read(store)[1]}
+    notes = {item["id"]: item for item in read(store)[1] if is_note(item)}
     text = data.get("text").strip() if isinstance(data.get("text"), str) else ""
     if not text:
         raise NotSaved("Write something first.")
@@ -95,24 +108,32 @@ def save_note(store, data):
     if not name and len(notes) >= MAX_NOTES:
         raise NotSaved(f"There are already {MAX_NOTES} texts. Delete an old one first.")
     if name and notes[name]["text"] == text:
-        correct_translation(store, notes[name], data.get("versions"))
+        correct_translation(store, name, data.get("versions"))
         return
     store.save_information(name or f"note:{secrets.token_hex(6)}",
                            {"text": text, "added": notes[name]["added"] if name else time.time()})
 
 
-def correct_translation(store, item, versions):
+def correct_translation(store, name, versions):
     """The school changed the AI's translation, and knows better."""
+    item = store.information().get(name, {})
     if not isinstance(versions, dict) or "versions" not in item:
         return
     corrected = {language: text.strip()[:2 * MAX_NOTE] for language, text in versions.items()
                  if language in LANGUAGES and language != item["language"] and isinstance(text, str) and text.strip()}
-    name = item.pop("id")
     store.save_information(name, {**item, "versions": {**item["versions"], **corrected}})
 
 
 def delete_note(store, name):
     return name.startswith("note:") and store.delete_information(name)
+
+
+def hide_post(store, name, hidden):
+    """A hidden post stays hidden, also when it is changed on Telegram."""
+    post = store.information().get(name)
+    if not name.startswith("post:") or not post:
+        raise NotSaved("This post is no longer on Telegram.")
+    store.save_information(name, {**post, "hidden": bool(hidden)})
 
 
 # ------------------------------------------------------------------ the AI reads it once
@@ -155,7 +176,8 @@ def read_new(store, ask, translator):
     """
     waiting = [item for item in read(store)[1] if not is_ready(item, translator)]
     texts, weight = {}, 0
-    for item in waiting[:ITEMS_AT_ONCE]:
+    # In any order, so that one text the AI can't handle never keeps the others waiting.
+    for item in random.sample(waiting, min(len(waiting), ITEMS_AT_ONCE)):
         weight += _weight(item["text"])
         if texts and weight > MAX_NOTE:
             break
@@ -163,7 +185,8 @@ def read_new(store, ask, translator):
     if not texts:
         return 0
 
-    done = _understood(ask(TRANSLATE if translator else FIND_WORDS, texts), texts, translator)
+    to_read = texts if translator else {name: text[:1500] for name, text in texts.items()}
+    done = _understood(ask(TRANSLATE if translator else FIND_WORDS, to_read), texts, translator)
     saved = store.information() if done else {}
     for name, result in done.items():
         if saved.get(name, {}).get("text") == texts[name]:  # not changed or deleted while the AI was reading
@@ -240,12 +263,6 @@ def text_for(item, language):
     return item.get("versions", {}).get(language) or item["text"]
 
 
-def text_for_ai(item, language):
-    """The same, but a long Amharic text would use up the AI's whole minute, so it gets the English one."""
-    text = text_for(item, language)
-    return text if size(text) <= MAX_FOR_ONE_QUESTION else text_for(item, "en")
-
-
 def size(text):
     """Measured: 6,000 English letters cost the AI about 1,150 tokens, but 2,000 Amharic
     letters about 4,500. So an Amharic letter counts as ten."""
@@ -254,11 +271,19 @@ def size(text):
 
 def for_question(question, items, language):
     """What the AI gets to read: the texts that fit the question best, then the newest, as many as fit."""
-    chosen, used = [], 0
+    chosen, left = [], MAX_FOR_ONE_QUESTION
     for item in sorted(items, key=lambda item: score(question, item), reverse=True):  # keeps newest first
-        text = text_for_ai(item, language)
-        if chosen and used + size(text) > MAX_FOR_ONE_QUESTION:
-            continue
-        used += size(text)
-        chosen.append(text)
+        # In the visitor's language if there is room. Amharic takes ten times more of it than English.
+        text = next((text for text in (text_for(item, language), text_for(item, "en")) if size(text) <= left), None)
+        if text is None:
+            if chosen:
+                continue
+            text = text_for(item, "en")[:MAX_NOTE // 2]
+        left -= size(text)
+        chosen.append(text if is_note(item) else f"(Telegram post of {_day(item['added'])}) {text}")
     return chosen
+
+
+def _day(added):
+    day = datetime.fromtimestamp(added, timezone(timedelta(hours=3)))
+    return f"{day.day} {day:%B %Y}"

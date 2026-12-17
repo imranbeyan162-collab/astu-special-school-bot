@@ -14,7 +14,7 @@ def calls(website, prefix):
     """Every (address, method) the website has under a prefix, also ones added later."""
     for rule in website.app.url_map.iter_rules():
         if rule.rule.startswith(prefix):
-            url = rule.rule.replace("<ticket_id>", "ASTU-2222-2222").replace("<note_id>", "abc")
+            url = rule.rule.replace("<ticket_id>", "ASTU-2222-2222").replace("<note_id>", "abc").replace("<post_id>", "post:1")
             assert "<" not in url, f"give {rule.rule} an example value here"
             yield from ((url, method) for method in rule.methods - {"OPTIONS", "HEAD"})
 

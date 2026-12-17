@@ -45,3 +45,16 @@ test('mobile and international phone numbers work too, and other numbers are lef
   }
   for (const text of ['The fee is 12000 birr', 'In 2026-2027', '10000000000000']) assert.ok(!formatAnswer(text).includes('tel:'));
 });
+
+test('web addresses: whole, short to read, and with the words the AI gives them', () => {
+  const form = 'https://docs.google.com/forms/d/e/1FAIpQLSe1zDer7Pjr46th7_x/viewform?a=1&b=0911223344';
+  const link = (address, label) => `<a href="${address.replace('&', '&amp;')}" target="_blank" rel="noopener">${label}</a>`;
+  assert.equal(formatAnswer(`Join: ${form}.`), `<p>Join: ${link(form, 'docs.google.com/…')}.</p>`);
+  assert.equal(formatAnswer(`[the form](${form})`), `<p>${link(form, 'the form')}</p>`);
+  assert.equal(formatAnswer(`**https://astu.edu.et/**`), `<p><strong>${link('https://astu.edu.et/', 'astu.edu.et')}</strong></p>`);
+  assert.equal(formatAnswer('(see https://t.me/ASTU_SPS)'), `<p>(see ${link('https://t.me/ASTU_SPS', 't.me/ASTU_SPS')})</p>`);
+  for (const bad of ['[x](javascript:alert(1))', 'https://a.com/"onmouseover="x', '[<b>](https://a.com/)']) {
+    const html = formatAnswer(bad);
+    assert.ok(!html.includes('href="javascript') && !/ onmouseover="x/.test(html) && !html.includes('<b>'), html);
+  }
+});

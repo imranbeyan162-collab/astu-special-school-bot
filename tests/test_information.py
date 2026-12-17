@@ -47,7 +47,7 @@ def add(admin, text=LIBRARY, **more):
 
 
 def notes(admin):
-    return admin.get(PAGE).get_json()["notes"]
+    return admin.get(PAGE).get_json()["items"]
 
 
 def let_the_ai_read(admin, reader, **results):
@@ -189,7 +189,7 @@ def test_the_best_text_is_found_among_many_in_another_language(store):
 
 
 def test_a_very_long_amharic_text_goes_to_the_ai_in_english():
-    item = {"text": "ሀ" * 2000, "language": "am", "versions": {"en": "Short English"}, "added": 1}
+    item = {"id": "note:a", "text": "ሀ" * 2000, "language": "am", "versions": {"en": "Short English"}, "added": 1}
     assert information.for_question("ሀሀሀ?", [item], "am") == ["Short English"]
 
 
@@ -218,10 +218,14 @@ def test_the_ai_reads_a_few_texts_at_once(admin, gemini):
         add(admin, f"News number {number}")
     assert admin.post(f"{PAGE}/read").get_json() == {"waiting": 7}
     assert len(gemini.asked[-1][1]) == information.ITEMS_AT_ONCE
-    for number in range(2):
-        add(admin, "ሀ" * 2000)
-    admin.post(f"{PAGE}/read")
-    assert len(gemini.asked[-1][1]) == 1
+
+
+def test_the_ai_never_gets_more_than_it_can_read_at_once(admin, gemini):
+    for number in range(4):
+        add(admin, "ሀ" * 1500)
+    for _ in range(5):
+        admin.post(f"{PAGE}/read")
+        assert len(gemini.asked[-1][1]) == 1
 
 
 def test_gemini_tries_the_next_model_and_never_shows_the_key(office, monkeypatch, capsys):
@@ -239,6 +243,29 @@ def test_gemini_tries_the_next_model_and_never_shows_the_key(office, monkeypatch
     monkeypatch.setattr(office.httpx, "post", post)
     assert office.ask_gemini([]) == "{}" and asked == list(office.GEMINI_MODELS)
     assert "very-secret" not in capsys.readouterr().out
+
+
+# ---------------------------------------------------------------- web addresses
+
+FORM = "https://docs.google.com/forms/d/e/1FAIpQLSe1zDer7Pjr46th7-ZUEcVQLYVJZ0Vx7X3f4KqLapqPLHiC8g/viewform?usp=header"
+
+
+def test_the_ai_never_copies_a_web_address_itself(client, admin, ai):
+    add(admin, f"Register here: {FORM}. Again: {FORM} Map: https://maps.example/school")
+    ai.reply = "Use [the form](LINK-1) or LINK-1, and the map LINK\u20112. LINK-9"
+    reply = ask(client, "How do I register?")["reply"]
+    assert reply == f"Use [the form]({FORM}) or {FORM}, and the map https://maps.example/school. "
+    assert "https://" not in prompt_of(ai) and "Register here: LINK-1. Again: LINK-1 Map: LINK-2" in prompt_of(ai)
+
+    ai.reply = "It is LINK-1"
+    history = [{"role": "user", "content": "How do I register?"}, {"role": "assistant", "content": reply}]
+    assert ask(client, "Send it again", history)["reply"] == f"It is {FORM}"
+    assert all("https://" not in message["content"] for message in ai.calls[-1][1])
+
+
+def test_an_answer_without_addresses_is_left_alone(client, ai):
+    ai.reply = "Write LINK-1"
+    assert ask(client, "What is a link?")["reply"] == "Write LINK-1"
 
 
 # ---------------------------------------------------------------- without the AI, and common questions
