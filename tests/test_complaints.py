@@ -148,3 +148,13 @@ def test_no_code_is_given_when_the_websites_are_not_connected(client, web, admin
         assert "ticket_id" not in response.get_json() and "022 211 8846" in response.get_json()["error"]
         assert store.all() == []
         assert "not connected" in page
+
+
+def test_name_grade_and_phone_are_optional(client, admin, send):
+    page = client.get("/complaint").get_data(as_text=True)
+    for field in ("student_name", "grade_section", "contact_info"):
+        label = re.search(rf'<label for="{field}">(.*?)</label>', page).group(1)
+        assert "(optional)" in label
+        assert "required" not in re.search(rf'<input id="{field}"[^>]*>', page).group(0)
+    send(student_name="", grade_section="", contact_info="")
+    assert admin.get("/api/admin/complaints").get_json()["complaints"][0]["student_name"] == "Anonymous"
