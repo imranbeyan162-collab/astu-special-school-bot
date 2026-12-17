@@ -104,6 +104,33 @@
 .done:not(:empty) { margin-bottom: 18px; }
 .delete { margin-top: 26px; font-size: 16px; text-decoration: underline; }
 
+/* School information */
+
+.board { max-width: 920px; padding: 40px 28px 72px; }
+.board .lead { max-width: 62ch; margin: 10px 0 0; }
+.board > .done:not(:empty) { margin: 20px 0 0; }
+.board > .form-error { margin: 20px 0 0; }
+.board section { margin-top: 44px; }
+.board-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 14px; }
+.board h2 { font-size: 22px; font-weight: 600; letter-spacing: -0.02em; }
+.board .facts { padding: 0; border-top: 1px solid var(--line); font-size: 17px; overflow-wrap: anywhere; }
+.board .facts div { padding: 13px 0; }
+.open-box { margin-top: 26px; }
+.open-box .field { margin-bottom: 14px; }
+.open-box textarea { min-height: 150px; font-size: 18px; }
+.open-box .actions { align-items: center; gap: 10px 20px; }
+.open-box .note { flex: 1 1 260px; font-size: 16px; }
+.reading { margin-bottom: 14px; color: var(--peach); font-size: 16px; }
+.saved:not(:empty) { border-top: 1px solid var(--line); }
+.saved li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 28px; padding: 16px 0; border-bottom: 1px solid var(--line); }
+.saved-text { white-space: pre-line; overflow-wrap: anywhere; }
+.saved details { margin-top: 6px; font-size: 16px; color: var(--muted); }
+.saved summary { width: fit-content; padding: 4px 0; cursor: pointer; }
+.saved summary:hover { color: var(--text); }
+.saved details p { margin: 6px 0 10px; white-space: pre-line; overflow-wrap: anywhere; }
+.saved-end { display: flex; align-items: baseline; gap: 20px; align-self: start; }
+.saved-end button { padding: 0; color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
+
 /* Boxes on top of the page */
 
 .box {
@@ -118,6 +145,9 @@
 .box h2 { margin-bottom: 8px; font-size: 24px; font-weight: 600; line-height: 1.2; letter-spacing: -0.02em; }
 .box > p { margin-bottom: 22px; color: var(--muted); }
 .box > .form-error { color: var(--peach); }
+.box-wide { width: min(640px, calc(100vw - 32px)); }
+.box form .note { margin-bottom: 16px; font-size: 16px; }
+.box .delete { margin: 0 0 0 auto; }
 .passcode .button-quiet { min-height: 52px; min-width: 84px; }
 
 @media (max-width: 899px) {
@@ -135,6 +165,13 @@
   .desk.has-open .inbox, .desk:not(.has-open) .detail { display: none; }
   .detail { padding: 12px 20px 40px; }
   .detail h2 { font-size: 27px; }
+  .board { padding: 24px 20px 48px; }
+  .board section { margin-top: 34px; }
+  .saved li { grid-template-columns: minmax(0, 1fr); }
+  .saved-end { justify-content: space-between; }
+  .saved-end button { padding: 8px 0; }
+  .box { padding: 22px 20px; }
+  .box .actions > * { width: auto; }
   .back { display: inline-block; padding: 10px 0; margin-bottom: 8px; color: var(--muted); }
   .decision label { flex: 1; white-space: nowrap; }
 }

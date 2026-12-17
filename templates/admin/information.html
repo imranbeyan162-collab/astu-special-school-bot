@@ -1,0 +1,80 @@
+{% extends "admin/base.html" %}
+{% set section = "information" %}
+{% block title %}School information{% endblock %}
+
+{% block main %}
+<div class="board" id="board">
+  <h1>What should the bot know?</h1>
+  <p class="lead">Type anything, in English, Amharic or Afaan Oromo. Visitors can ask about it in all three languages.</p>
+
+  <form class="open-box" id="newForm" novalidate>
+    <div class="field">
+      <label class="hidden-label" for="newText">New information</label>
+      <textarea id="newText" name="text" rows="6" placeholder="For example: The library is open from Monday to Friday, 8:30 to 17:00."></textarea>
+    </div>
+    <p class="form-error" data-error role="alert" hidden></p>
+    <div class="actions">
+      <button type="submit" class="button">Save</button>
+      <p class="note">Everyone can read this through the bot, so don't write anything private.</p>
+    </div>
+  </form>
+  <p class="done" id="done" role="status"></p>
+  <p class="form-error" id="loadError" role="alert" hidden></p>
+
+  <section>
+    <div class="board-head"><h2 id="savedTitle">Saved information</h2></div>
+    <p class="note" id="nothing" hidden>Nothing yet. What you save above appears here.</p>
+    <p class="reading" id="reading" role="status" hidden></p>
+    <ul class="saved" id="saved"></ul>
+  </section>
+
+  <section>
+    <div class="board-head">
+      <h2>Main facts</h2>
+      <button type="button" class="button-quiet" id="editFacts">Edit</button>
+    </div>
+    <dl class="facts" id="facts"></dl>
+  </section>
+</div>
+
+<dialog class="box box-wide" id="factsBox" aria-labelledby="factsTitle">
+  <h2 id="factsTitle">Main facts</h2>
+  <p>The bot uses these in all three languages, and the student website shows them next to the photo.</p>
+  <form id="factsForm" novalidate>
+    <div class="field"><label for="director">Director</label><input id="director" name="director" type="text" maxlength="80" autocomplete="off"></div>
+    <div class="field"><label for="vice_director">Vice director</label><input id="vice_director" name="vice_director" type="text" maxlength="80" autocomplete="off"></div>
+    <div class="field-pair">
+      <div class="field"><label for="phone">Phone</label><input id="phone" name="phone" type="tel" maxlength="80" autocomplete="off"></div>
+      <div class="field"><label for="telegram">Telegram</label><input id="telegram" name="telegram" type="text" maxlength="80" autocomplete="off" autocapitalize="none"></div>
+    </div>
+    <div class="field"><label for="email">Email</label><input id="email" name="email" type="email" maxlength="80" autocomplete="off"></div>
+    <p class="form-error" data-error role="alert" hidden></p>
+    <div class="actions">
+      <button type="submit" class="button">Save</button>
+      <button type="button" class="button-quiet" data-close>Cancel</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog class="box box-wide" id="noteBox" aria-labelledby="noteTitle">
+  <h2 id="noteTitle">Change this information</h2>
+  <form id="noteForm" novalidate>
+    <div class="field"><label class="hidden-label" for="noteText">Information</label><textarea id="noteText" rows="7"></textarea></div>
+    <div id="translations" hidden>
+      <p class="note">Translated by the AI. If something is wrong, correct it here.</p>
+      <div class="field" data-language="en"><label for="noteEn">English</label><textarea id="noteEn" rows="5"></textarea></div>
+      <div class="field" data-language="am"><label for="noteAm">Amharic</label><textarea id="noteAm" rows="5" lang="am"></textarea></div>
+      <div class="field" data-language="om"><label for="noteOm">Afaan Oromo</label><textarea id="noteOm" rows="5" lang="om"></textarea></div>
+    </div>
+    <p class="note" id="translatedAgain" hidden>You changed the text, so the AI translates it again after you save.</p>
+    <p class="form-error" data-error role="alert" hidden></p>
+    <div class="actions">
+      <button type="submit" class="button">Save</button>
+      <button type="button" class="button-quiet" data-close>Cancel</button>
+      <button type="button" class="plain-link delete" id="deleteNote">Delete</button>
+    </div>
+  </form>
+</dialog>
+{% endblock %}
+
+{% block scripts %}<script type="module" src="/static/admin/information.js?v=2"></script>{% endblock %}

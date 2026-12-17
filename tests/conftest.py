@@ -12,7 +12,7 @@ import storage
 # Set before app.py is imported, so the tests never use the real AI key,
 # the real Upstash database, the developer's passcode or their complaints.db.
 TEST_ADMIN_CODE = "test-only-passcode"
-for name in ("GROQ", "GROQ_API_KEY", "GROQ_KEY", "REDIS_URL", "SECRET_KEY", "RENDER", "VERCEL"):
+for name in ("GROQ", "GROQ_API_KEY", "GROQ_KEY", "GEMINI_API_KEY", "REDIS_URL", "SECRET_KEY", "RENDER", "VERCEL"):
     os.environ[name] = ""
 os.environ["ADMIN_CODE"] = TEST_ADMIN_CODE
 _scratch = os.path.join(tempfile.mkdtemp(prefix="astu-tests-"), "import.db")
@@ -44,6 +44,7 @@ STUDENT, ADMIN = _start_website("student"), _start_website("admin")
 def web(store, monkeypatch):
     """The student website, using a fresh empty store."""
     monkeypatch.setattr(STUDENT, "store", store)
+    STUDENT.last_known.update(information=None, ask_again_at=0)
     return STUDENT
 
 

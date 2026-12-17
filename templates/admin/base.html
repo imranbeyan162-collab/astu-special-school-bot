@@ -10,8 +10,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+Ethiopic:wght@400;600&family=Schibsted+Grotesk:wght@400;500;600&display=swap">
-  <link rel="stylesheet" href="/static/css/style.css?v=8">
-  <link rel="stylesheet" href="/static/admin/admin.css?v=1">
+  <link rel="stylesheet" href="/static/css/style.css?v=9">
+  <link rel="stylesheet" href="/static/admin/admin.css?v=2">
 </head>
 <body class="admin">
   <a class="skip" href="#main">Skip to the page</a>
@@ -20,6 +20,7 @@
     {% block nav %}
     <nav class="sections" aria-label="Main">
       <a href="/" {% if section == "complaints" %}aria-current="page"{% endif %}>Complaints</a>
+      <a href="/information" {% if section == "information" %}aria-current="page"{% endif %}>School information</a>
     </nav>
     <div class="top-end">
       <a class="plain-link wide-only" href="{{ student_site }}" target="_blank" rel="noopener">Student website</a>

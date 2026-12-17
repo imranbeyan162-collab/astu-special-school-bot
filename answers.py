@@ -4,12 +4,14 @@ Why they exist: the free AI plan allows about 100 questions a day. The questions
 most visitors ask are answered from here: instantly, always the same, and even
 when the AI service is down.
 
-To change a fact, change it in ANSWERS below (all three languages) and in INFO
-in app.py, then run `pnpm test`.
+The names and contacts in {brackets} come from information.py, where the school can
+change them on the admin website. To change another fact, change it in ANSWERS below
+(all three languages) and in INFO in app.py, then run `pnpm test`.
 """
 import re
 
-LANGUAGES = {"en": "English", "am": "አማርኛ", "om": "Afaan Oromoo"}
+from information import DEFAULT_FACTS, score, text_for
+from languages import LANGUAGES, detect_language  # noqa: F401 (app.py takes LANGUAGES from here)
 
 ANSWERS = {
     "greeting": {
@@ -26,18 +28,18 @@ ANSWERS = {
               "sadarkaa lammaffaa Yunivarsiitii Saayinsii fi Teeknooloojii Adaamaa (ASTU) jala jiruudha.",
     },
     "leaders": {
-        "en": "The director is **Mr. Garedew Jima**. The vice director is **Mr. Mekonen Kebede**.",
-        "am": "የትምህርት ቤቱ ዳይሬክተር **Mr. Garedew Jima** ናቸው። ምክትል ዳይሬክተሩ **Mr. Mekonen Kebede** ናቸው።",
-        "om": "Daayirektarri mana barumsichaa **Mr. Garedew Jima** dha. Itti aanaan daayirektaraa immoo "
-              "**Mr. Mekonen Kebede** dha.",
+        "en": "The director is **{director}**. The vice director is **{vice_director}**.",
+        "am": "የትምህርት ቤቱ ዳይሬክተር **{director}** ናቸው። ምክትል ዳይሬክተሩ **{vice_director}** ናቸው።",
+        "om": "Daayirektarri mana barumsichaa **{director}** dha. Itti aanaan daayirektaraa immoo "
+              "**{vice_director}** dha.",
     },
     "contact": {
-        "en": "You can reach the school here:\n- Phone: 022 211 8846\n- Email: astuss@gmail.com\n"
-              "- Telegram: @ASTU_SPS",
-        "am": "ትምህርት ቤቱን በእነዚህ ማግኘት ይችላሉ፦\n- ስልክ፦ 022 211 8846\n- ኢሜይል፦ astuss@gmail.com\n"
-              "- ቴሌግራም፦ @ASTU_SPS",
-        "om": "Mana barumsichaa karaa kanaan qunnamuu dandeessa:\n- Bilbila: 022 211 8846\n"
-              "- Imeelii: astuss@gmail.com\n- Telegiraama: @ASTU_SPS",
+        "en": "You can reach the school here:\n- Phone: {phone}\n- Email: {email}\n"
+              "- Telegram: {telegram}",
+        "am": "ትምህርት ቤቱን በእነዚህ ማግኘት ይችላሉ፦\n- ስልክ፦ {phone}\n- ኢሜይል፦ {email}\n"
+              "- ቴሌግራም፦ {telegram}",
+        "om": "Mana barumsichaa karaa kanaan qunnamuu dandeessa:\n- Bilbila: {phone}\n"
+              "- Imeelii: {email}\n- Telegiraama: {telegram}",
     },
     "focus": {
         "en": "The school focuses on academic excellence. It promotes science and technology education, "
@@ -62,12 +64,20 @@ ANSWERS = {
               "Yeroo ergitu koodii dhuunfaa ni argatta. Deebii mana barumsichaa ilaaluuf koodii sana "
               "**Check a reply** keessa galchi.",
     },
+    "fees": {
+        "en": "There is no school fee: studying at ASTU Special School is free. "
+              "The school bus is a separate service with its own payment.",
+        "am": "የትምህርት ቤት ክፍያ የለም፤ በASTU ልዩ ትምህርት ቤት መማር ነፃ ነው። "
+              "የትምህርት ቤቱ አውቶቡስ ግን የራሱ ክፍያ ያለው የተለየ አገልግሎት ነው።",
+        "om": "Kaffaltiin mana barumsaa hin jiru; Manni Barumsaa Addaa ASTU bilisaan barsiisa. "
+              "Awutoobisiin mana barumsaa garuu tajaajila addaa kaffaltii mataa isaa qabuudha.",
+    },
     "unknown": {
-        "en": "I don't have that information yet. Please ask the school directly on 022 211 8846, "
-              "or on Telegram at @ASTU_SPS.",
-        "am": "ይህ መረጃ እስካሁን የለኝም። እባክዎ ትምህርት ቤቱን በስልክ 022 211 8846 ወይም በቴሌግራም @ASTU_SPS ይጠይቁ።",
-        "om": "Odeeffannoo kana ammaaf hin qabu. Maaloo mana barumsichaa bilbila 022 211 8846 ykn "
-              "Telegiraama @ASTU_SPS irratti gaafadhu.",
+        "en": "I don't have that information yet. Please ask the school directly on {phone}, "
+              "or on Telegram at {telegram}.",
+        "am": "ይህ መረጃ እስካሁን የለኝም። እባክዎ ትምህርት ቤቱን በስልክ {phone} ወይም በቴሌግራም {telegram} ይጠይቁ።",
+        "om": "Odeeffannoo kana ammaaf hin qabu. Maaloo mana barumsichaa bilbila {phone} ykn "
+              "Telegiraama {telegram} irratti gaafadhu.",
     },
 }
 
@@ -131,6 +141,9 @@ _EXACT = {
                r"mana barumsichaa akkamittin qunnama|lakkoofsi bilbilaa(?: mana barumsichaa)? meeqa)",
     "focus": rf"(?:what does {_SCHOOL} (?:focus on|promote|do)|what is {_SCHOOL}s? (?:focus|about)|"
              r"ትምህርት ቤቱ በምን ላይ ያተኩራል|manni barumsichaa maal irratti xiyyeeffata)",
+    "fees": rf"(?:how much (?:is|are) (?:the )?(?:school |tuition )?fees?(?: (?:of|at|for) {_SCHOOL})?|"
+            rf"(?:is there|do (?:i|we) pay|does {_SCHOOL} have) (?:a |any )?(?:school |tuition )?fees?|is {_SCHOOL} free|"
+            r"(?:የትምህርት ቤቱ |የትምህርት ቤት )?ክፍያ(?:ው)? (?:ስንት ነው|አለ)|kaffaltiin(?: mana barumsaa| mana barumsichaa)? meeqa)",
     "boarding": rf"(?:is (?:it|{_SCHOOL}) (?:a )?boarding(?: school)?|(?:does|do) {_SCHOOL} have (?:a )?(?:dorm|dormitory|dorms|boarding)|"
                 r"(?:ትምህርት ቤቱ )?አዳሪ (?:ትምህርት ቤት )?ነው)",
     "complaint": r"(?:how (?:can|do) i (?:submit|send|make|file|report) (?:a |my )?(?:complaint|suggestion|complaint or suggestion|feedback)"
@@ -143,6 +156,7 @@ _EXACT = {topic: re.compile(pattern) for topic, pattern in _EXACT.items()}
 _LOOSE = [
     ("complaint", r"complain\w*|complaint\w*|feedback|suggestion\w*|ticket|ቅሬታ\w*|komii\w*"),
     ("boarding", r"boarding|dorm\w*|hostel|አዳሪ"),
+    ("fees", r"fees?|tuition|cost\w*|ክፍያ\w*|kaffaltii\w*"),
     ("leaders", r"director\w*|principal|headmaster|garedew|mekonen|ዳይሬክተ\w*|daa?yirekt\w*"),
     ("contact", r"contact\w*|phone|telephone|email|telegram|call|reach|ስልክ\w*|ኢሜይል|ቴሌግራም|bilbil\w*|qunnam\w*|imeelii"),
     ("location", r"where|located|location|address|የት|አድራሻ\w*|eessa\w*"),
@@ -150,52 +164,62 @@ _LOOSE = [
 ]
 _LOOSE = [(topic, re.compile(rf"\b(?:{words})\b")) for topic, words in _LOOSE]
 
-_OROMO_WORDS = re.compile(
-    r"\b(?:eessa\w*|eenyu\w*|maal\w*|akkam\w*|meeqa|yoom|maaliif|mana|manni|barumsa\w*|barumsicha\w*|barat\w*|"
-    r"baraa\w*|daayirekt\w*|jira|argama|waa'ee|waaee|nagaa\w*|galatoomi|bilbil\w*|qunnam\w*|komii\w*|"
-    r"danda\w*|barbaad\w*|kana|kun|irratti|keessa\w*|afaan|oromoo?)\b")
-
-
-def detect_language(text):
-    if re.search(r"[ሀ-፿]", text):
-        return "am"
-    return "om" if _OROMO_WORDS.search(text.lower()) else "en"
-
-
 def _simplify(text):
     text = re.sub(r"['’`]s\b", "s", text.lower())
     text = re.sub(r"\b(?:please|hello|hi) (?=\w+ \w+)", "", text)
     return " ".join(re.sub(r"[^\w]+", " ", text).split())
 
 
-def saved_answer(question):
-    """The stored answer, or None when the question should go to the AI."""
+def answer(topic, language, facts=DEFAULT_FACTS):
+    return ANSWERS[topic][language].format(**facts)
+
+
+def saved_answer(question, facts=DEFAULT_FACTS, notes=()):
+    """The stored answer, or None when the question should go to the AI.
+
+    When the school wrote a note on the same subject, the AI answers, because it knows both.
+    """
     text = _simplify(question)
     for topic, pattern in _EXACT.items():
         if pattern.fullmatch(text):
-            return ANSWERS[topic][detect_language(question)]
+            words = dict(_LOOSE).get(topic)
+            if words and any(words.search(" ".join(note.get("keywords", ()))) for note in notes):
+                return None
+            return answer(topic, detect_language(question), facts)
     return None
 
 
-def backup_answer(question):
+def backup_answer(question, facts=DEFAULT_FACTS, items=()):
     """Best answer available when the AI cannot be reached."""
-    exact = saved_answer(question)
-    if exact:
-        return exact
+    saved = saved_answer(question, facts)
+    if saved:
+        return saved
+    best = max(items, key=lambda item: score(question, item), default=None)  # the newest of the best
+    points = score(question, best) if best else 0
+    language = detect_language(question)
+    if points >= 2:
+        return text_for(best, language)
     text = _simplify(question)
     for topic, pattern in _LOOSE:
         if pattern.search(text):
-            return ANSWERS[topic][detect_language(question)]
-    return ANSWERS["unknown"][detect_language(question)]
+            return answer(topic, language, facts)
+    return text_for(best, language) if points else answer("unknown", language, facts)
 
 
-def language_guide(question):
+# The AI mixes these up: it once wrote "Sadaasa", which is November, for September.
+_OROMO_MONTHS = ("Amajjii, Guraandhala, Bitooteessa, Ebla, Caamsaa, Waxabajjii, Adoolessa, Hagayya, Fulbaana, "
+                 "Onkololeessa, Sadaasa, Muddee")
+
+
+def language_guide(question, facts=DEFAULT_FACTS):
     """Checked sentences in the visitor's language, so the AI copies good wording."""
     language = detect_language(question)
     if language == "en":
         return ""
-    facts = "\n".join(f"- {ANSWERS[topic][language]}" for topic in
-                      ("location", "leaders", "contact", "focus", "boarding", "complaint", "unknown"))
+    checked = "\n".join(f"- {answer(topic, language, facts)}" for topic in
+                        ("location", "leaders", "contact", "focus", "boarding", "fees", "complaint"))
+    months = f"The months January to December in Afaan Oromo are: {_OROMO_MONTHS}.\n" if language == "om" else ""
     return (f"The visitor writes in {'Amharic' if language == 'am' else 'Afaan Oromo'}. Answer in that language. "
             "Reuse these checked sentences word for word whenever they answer the question, "
-            f"and keep people's names in Latin letters:\n{facts}")
+            f"and keep people's names in Latin letters:\n{checked}\n{months}"
+            f"Only when no fact above answers the question, say: {answer('unknown', language, facts)}")

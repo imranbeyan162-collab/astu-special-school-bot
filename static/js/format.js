@@ -10,7 +10,7 @@ function escapeHtml(text) {
 }
 
 // One pass, so an email address is never mistaken for a Telegram name.
-const LINKS = /(https?:\/\/[^\s<>&]+[^\s<>&.,;:!?)\]])|([\w.+-]+@[\w-]+\.[\w.-]*\w)|(?<![\w@/])@(\w{4,32})|(?<!\d)(0\d{2}[ -]\d{3}[ -]\d{4})(?!\d)/g;
+const LINKS = /(https?:\/\/[^\s<>&]+[^\s<>&.,;:!?)\]])|([\w.+-]+@[\w-]+\.[\w.-]*\w)|(?<![\w@/])@(\w{4,32})|(?<!\d)((?:\+251[ -]?|0)\d(?:[ -]?\d){8})(?!\d)/g;
 
 function formatInline(text) {
   return escapeHtml(text)
@@ -18,7 +18,7 @@ function formatInline(text) {
       if (url) return `<a href="${url}" target="_blank" rel="noopener">${url}</a>`;
       if (email) return `<a href="mailto:${email}">${email}</a>`;
       if (telegram) return `<a href="https://t.me/${telegram}" target="_blank" rel="noopener">@${telegram}</a>`;
-      return `<a href="tel:+251${phone.replace(/\D/g, '').slice(1)}">${phone}</a>`;
+      return `<a href="tel:+251${phone.replace(/\D/g, '').replace(/^(?:251|0)/, '')}">${phone}</a>`;
     })
     .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
     .replace(/`([^`]+)`/g, '$1');

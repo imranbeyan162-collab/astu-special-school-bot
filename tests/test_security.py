@@ -14,7 +14,7 @@ def calls(website, prefix):
     """Every (address, method) the website has under a prefix, also ones added later."""
     for rule in website.app.url_map.iter_rules():
         if rule.rule.startswith(prefix):
-            url = rule.rule.replace("<ticket_id>", "ASTU-2222-2222")
+            url = rule.rule.replace("<ticket_id>", "ASTU-2222-2222").replace("<note_id>", "abc")
             assert "<" not in url, f"give {rule.rule} an example value here"
             yield from ((url, method) for method in rule.methods - {"OPTIONS", "HEAD"})
 
@@ -27,10 +27,11 @@ def test_every_admin_action_needs_sign_in(office, stranger):
         assert stranger.open(url, method=method, json={}).status_code == 401, url
 
 
-def test_pages_show_only_the_sign_in_form_to_strangers(stranger, admin):
-    assert "data-passcode" in stranger.get("/").get_data(as_text=True)
-    assert "Sign out" not in stranger.get("/").get_data(as_text=True)
-    assert "Sign out" in admin.get("/").get_data(as_text=True)
+@pytest.mark.parametrize("url", ["/", "/information"])
+def test_pages_show_only_the_sign_in_form_to_strangers(stranger, admin, url):
+    assert "data-passcode" in stranger.get(url).get_data(as_text=True)
+    assert "Sign out" not in stranger.get(url).get_data(as_text=True)
+    assert "Sign out" in admin.get(url).get_data(as_text=True)
 
 
 def test_sign_out(admin):
@@ -116,7 +117,8 @@ def test_public_pages_do_not_mention_the_admin_page(client):
 
 
 def test_bot_does_not_know_the_admin_address(web):
-    assert "/admin" not in web.SYSTEM_PROMPT and "admin portal" not in web.SYSTEM_PROMPT.lower()
+    prompt = web.system_prompt(*web.school_information())
+    assert "/admin" not in prompt and "admin portal" not in prompt.lower()
 
 
 def test_admin_website_is_hidden_from_search_engines_and_other_sites(stranger):
@@ -140,7 +142,7 @@ def test_student_text_can_never_run_as_code_on_the_admin_website(stranger):
 def test_student_website_has_no_admin_part(client, web):
     """Every admin address, also ones added later, must not exist on the student website."""
     assert web.ADMIN_CODE is None
-    for url, method in [*calls(web, "/api/admin/"), *calls(web, "/admin")]:
+    for url, method in [*calls(web, "/api/admin/"), *calls(web, "/admin"), *calls(web, "/information")]:
         assert client.open(url, method=method).status_code == 404, url
     for path in (ROOT / "static" / "admin").iterdir():
         assert client.get(f"/static/admin/{path.name}").status_code == 404, path.name

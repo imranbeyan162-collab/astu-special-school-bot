@@ -38,3 +38,10 @@ test('nobody can slip code into the page', () => {
 test('Amharic text is kept as it is', () => {
   assert.equal(formatAnswer('ሰላም፣ እንኳን ደህና መጡ።'), '<p>ሰላም፣ እንኳን ደህና መጡ።</p>');
 });
+
+test('mobile and international phone numbers work too, and other numbers are left alone', () => {
+  for (const number of ['0911223344', '0911 22 33 44', '+251 911 223344', '+251911223344']) {
+    assert.equal(formatAnswer(number), `<p><a href="tel:+251911223344">${number}</a></p>`);
+  }
+  for (const text of ['The fee is 12000 birr', 'In 2026-2027', '10000000000000']) assert.ok(!formatAnswer(text).includes('tel:'));
+});

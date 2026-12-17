@@ -4,6 +4,7 @@ from types import SimpleNamespace
 import pytest
 
 import answers
+import information
 
 
 class FakeAI:
@@ -43,7 +44,7 @@ def test_everything_is_written_in_all_three_languages():
 
 def test_names_and_contacts_are_the_same_in_every_language():
     for language in answers.LANGUAGES:
-        leaders, contact = answers.ANSWERS["leaders"][language], answers.ANSWERS["contact"][language]
+        leaders, contact = answers.answer("leaders", language), answers.answer("contact", language)
         assert "Garedew Jima" in leaders and "Mekonen Kebede" in leaders
         assert all(value in contact for value in ("022 211 8846", "astuss@gmail.com", "@ASTU_SPS"))
 
@@ -54,7 +55,7 @@ def test_names_and_contacts_are_the_same_in_every_language():
 ])
 def test_home_page_questions_never_need_the_ai(client, ai, language, topic, question):
     data = ask(client, question)
-    assert data == {"mode": "saved", "reply": answers.ANSWERS[topic][language]}
+    assert data == {"mode": "saved", "reply": answers.answer(topic, language)}
     assert ai.calls == []
 
 
@@ -72,7 +73,7 @@ def test_home_page_questions_never_need_the_ai(client, ai, language, topic, ques
     ("Akkam", "greeting", "om"),
 ])
 def test_other_common_questions_are_saved_too(question, topic, language):
-    assert answers.saved_answer(question) == answers.ANSWERS[topic][language]
+    assert answers.saved_answer(question) == answers.answer(topic, language)
 
 
 @pytest.mark.parametrize("question", [
@@ -97,10 +98,19 @@ def test_next_model_answers_when_the_first_is_busy(client, web, ai):
 def test_visitors_still_get_help_when_every_model_is_down(client, web, ai):
     ai.busy = set(web.MODELS)
     data = ask(client, "Could you tell me who the principal is these days?")
-    assert data == {"mode": "backup", "reply": answers.ANSWERS["leaders"]["en"]}
-    assert ask(client, "How much are the fees?")["reply"] == answers.ANSWERS["unknown"]["en"]
-    assert ask(client, "ክፍያው ስንት ነው?")["reply"] == answers.ANSWERS["unknown"]["am"]
-    assert ask(client, "Kaffaltiin mana barumsaa meeqa?")["reply"] == answers.ANSWERS["unknown"]["om"]
+    assert data == {"mode": "backup", "reply": answers.answer("leaders", "en")}
+    assert ask(client, "Do you have a library?")["reply"] == answers.answer("unknown", "en")
+    assert ask(client, "ቤተ መጻሕፍት አለ?")["reply"] == answers.answer("unknown", "am")
+    assert ask(client, "Mana kitaabaa qabdu?")["reply"] == answers.answer("unknown", "om")
+
+
+@pytest.mark.parametrize("question, language", [
+    ("How much are the fees?", "en"), ("How much does it cost?", "en"), ("ክፍያው ስንት ነው?", "am"),
+    ("Kaffaltiin mana barumsaa meeqa?", "om"),
+])
+def test_there_is_no_fee_even_when_the_ai_is_down(client, web, ai, question, language):
+    ai.busy = set(web.MODELS)
+    assert ask(client, question)["reply"] == answers.answer("fees", language)
 
 
 def test_old_backup_mistakes_are_gone(client, web, ai):
@@ -113,7 +123,7 @@ def test_amharic_gets_the_best_amharic_model_and_checked_wording(client, web, ai
     ask(client, "ልጄን ማስመዝገብ እፈልጋለሁ")
     model, messages = ai.calls[0]
     assert model == web.BEST_FOR_AMHARIC
-    assert answers.ANSWERS["unknown"]["am"] in messages[0]["content"]
+    assert answers.answer("unknown", "am") in messages[0]["content"]
 
 
 def test_the_ai_remembers_the_conversation(client, ai):
@@ -135,8 +145,8 @@ def test_language_detection():
     "academic excellence", "talented students", "competitive", "learn from one another", "exchange knowledge",
     "science and technology", "critical thinking", "problem solving", "collaboration", "discipline",
     "healthy academic competition", "student development",
-    "Mr. Garedew Jima", "Mr. Mekonen Kebede", "022 211 8846", "astuss@gmail.com", "@ASTU_SPS",
+    "no school fee", "Mr. Garedew Jima", "Mr. Mekonen Kebede", "022 211 8846", "astuss@gmail.com", "@ASTU_SPS",
     "@GTRXBomerance", "@Fear_NF",
 ])
 def test_the_ai_is_told_every_fact_the_school_gave(web, fact):
-    assert fact.lower() in web.SYSTEM_PROMPT.lower()
+    assert fact.lower() in web.system_prompt(information.DEFAULT_FACTS, []).lower()

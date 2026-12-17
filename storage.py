@@ -1,4 +1,4 @@
-"""Where complaints are kept.
+"""Where complaints, and the information the school adds, are kept.
 
 Online the app uses Redis (Upstash), because Render erases local files every
 time the site sleeps, restarts or is redeployed. On a developer's computer,
@@ -74,6 +74,7 @@ class SqliteStore:
                 )
             """)
             conn.execute("CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT NOT NULL)")
+            conn.execute("CREATE TABLE IF NOT EXISTS information (name TEXT PRIMARY KEY, value TEXT NOT NULL)")
 
     def _connect(self):
         conn = sqlite3.connect(self.path)
@@ -119,6 +120,18 @@ class SqliteStore:
         with closing(self._connect()) as conn, conn:
             return conn.execute("DELETE FROM complaints WHERE ticket_id = ?", (ticket_id,)).rowcount > 0
 
+    def information(self):
+        with closing(self._connect()) as conn:
+            return {row["name"]: json.loads(row["value"]) for row in conn.execute("SELECT * FROM information")}
+
+    def save_information(self, name, value):
+        with closing(self._connect()) as conn, conn:
+            conn.execute("REPLACE INTO information VALUES (?, ?)", (name, json.dumps(value, ensure_ascii=False)))
+
+    def delete_information(self, name):
+        with closing(self._connect()) as conn, conn:
+            return conn.execute("DELETE FROM information WHERE name = ?", (name,)).rowcount > 0
+
     def shared_secret(self, name):
         """A random value created once and then reused, even after a restart."""
         with closing(self._connect()) as conn, conn:
@@ -151,6 +164,7 @@ class RedisStore:
     STATUS = "astu:status"
     REPLY = "astu:reply"
     COUNTER = "astu:counter"
+    INFORMATION = "astu:information"
 
     def __init__(self, client):
         self.client = client
@@ -203,6 +217,15 @@ class RedisStore:
         pipe.hdel(self.STATUS, ticket_id)
         pipe.hdel(self.REPLY, ticket_id)
         return pipe.execute()[0] > 0
+
+    def information(self):
+        return {name: json.loads(value) for name, value in self.client.hgetall(self.INFORMATION).items()}
+
+    def save_information(self, name, value):
+        self.client.hset(self.INFORMATION, name, json.dumps(value, ensure_ascii=False))
+
+    def delete_information(self, name):
+        return self.client.hdel(self.INFORMATION, name) > 0
 
     def shared_secret(self, name):
         """A random value created once and then reused, even after a restart."""
