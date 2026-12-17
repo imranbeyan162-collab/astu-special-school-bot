@@ -10,6 +10,7 @@ import pytest
 import redis
 
 import storage
+from conftest import real_open_store
 
 
 def test_student_sends_school_replies_student_reads(client, admin, send):
@@ -112,6 +113,14 @@ def test_complaints_survive_a_restart(tmp_path):
     after = storage.SqliteStore(path)
     assert after.get(code)["message"] == "c"
     assert after.shared_secret("session_key") == key
+
+
+def test_starts_when_its_own_folder_cannot_be_written(tmp_path, monkeypatch):
+    """Vercel: the app folder is read-only. This once took the whole site down."""
+    monkeypatch.setattr(storage.tempfile, "gettempdir", lambda: str(tmp_path))
+    store = real_open_store("", str(tmp_path / "no" / "such" / "folder" / "complaints.db"))
+    assert store.all() == []
+    assert store.permanent is False
 
 
 def test_student_is_told_when_saving_fails(client, web, monkeypatch):

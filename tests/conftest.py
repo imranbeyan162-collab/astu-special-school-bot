@@ -9,10 +9,11 @@ import storage
 # Set before app.py is imported, so the tests never use the real AI key,
 # the real Upstash database, the developer's passcode or their complaints.db.
 TEST_ADMIN_CODE = "test-only-passcode"
-for name in ("GROQ", "GROQ_API_KEY", "GROQ_KEY", "REDIS_URL", "SECRET_KEY", "RENDER"):
+for name in ("GROQ", "GROQ_API_KEY", "GROQ_KEY", "REDIS_URL", "SECRET_KEY", "RENDER", "VERCEL"):
     os.environ[name] = ""
 os.environ["ADMIN_CODE"] = TEST_ADMIN_CODE
 _scratch = os.path.join(tempfile.mkdtemp(prefix="astu-tests-"), "import.db")
+real_open_store = storage.open_store
 storage.open_store = lambda redis_url, sqlite_path: storage.SqliteStore(_scratch)
 
 

@@ -21,6 +21,7 @@ if not os.getenv("GROQ") and not os.getenv("GROQ_API_KEY"):
 app = Flask(__name__)
 
 ON_RENDER = bool(os.getenv("RENDER"))
+ONLINE = ON_RENDER or bool(os.getenv("VERCEL"))
 ETHIOPIA = timezone(timedelta(hours=3))  # Render's own clock runs on UTC
 DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "complaints.db")
 
@@ -28,8 +29,8 @@ DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "complaints.d
 # Complaint storage
 # ==============================================================================
 store = open_store(os.getenv("REDIS_URL", "").strip(), DB_PATH)
-if ON_RENDER and not store.permanent:
-    print("WARNING: REDIS_URL is not set. Render will erase all complaints when this service restarts.")
+if ONLINE and not store.permanent:
+    print("WARNING: REDIS_URL is not set. All complaints will be erased when this service restarts.")
 
 @app.errorhandler(RedisError)
 @app.errorhandler(sqlite3.Error)
@@ -73,7 +74,7 @@ app.secret_key = read_secret_key()
 app.config.update(
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE="Lax",
-    SESSION_COOKIE_SECURE=ON_RENDER,
+    SESSION_COOKIE_SECURE=ONLINE,
     PERMANENT_SESSION_LIFETIME=timedelta(hours=12),
     MAX_CONTENT_LENGTH=64 * 1024,
 )
@@ -89,8 +90,11 @@ def is_admin():
 # Request helpers
 # ==============================================================================
 def client_ip():
-    if ON_RENDER:
-        forwarded = request.headers.get("CF-Connecting-IP") or request.headers.get("X-Forwarded-For", "").split(",")[0]
+    if ONLINE:
+        # Render sits behind Cloudflare, which sets CF-Connecting-IP itself. On Vercel
+        # a visitor could invent that header, so it is only trusted on Render.
+        forwarded = request.headers.get("CF-Connecting-IP") if ON_RENDER else None
+        forwarded = forwarded or request.headers.get("X-Forwarded-For", "").split(",")[0]
         if forwarded.strip():
             return forwarded.strip()
     return request.remote_addr or "unknown"
@@ -324,7 +328,7 @@ def admin_page():
     response = app.make_response(render_template(
         "admin.html",
         authenticated=is_admin(),
-        storage_is_temporary=ON_RENDER and not store.permanent,
+        storage_is_temporary=ONLINE and not store.permanent,
     ))
     response.headers["X-Robots-Tag"] = "noindex, nofollow"
     response.headers["Cache-Control"] = "no-store"

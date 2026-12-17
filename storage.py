@@ -7,8 +7,10 @@ with no REDIS_URL set, it uses a local SQLite file instead.
 Both stores have the same methods, so app.py does not care which one is used.
 """
 import json
+import os
 import secrets
 import sqlite3
+import tempfile
 import threading
 import time
 from contextlib import closing
@@ -213,7 +215,11 @@ class RedisStore:
 
 def open_store(redis_url, sqlite_path):
     if not redis_url:
-        return SqliteStore(sqlite_path)
+        try:
+            return SqliteStore(sqlite_path)
+        except sqlite3.OperationalError:
+            # Vercel does not let the app write in its own folder, only in the temporary one.
+            return SqliteStore(os.path.join(tempfile.gettempdir(), "complaints.db"))
     client = redis.Redis.from_url(
         redis_url,
         decode_responses=True,

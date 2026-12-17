@@ -57,6 +57,15 @@ def test_cookie_signed_with_the_old_public_key_is_refused(web, client):
     assert client.get("/api/admin/complaints").status_code == 401
 
 
+@pytest.mark.parametrize("render, seen", [(True, "9.9.9.9"), (False, "1.2.3.4")])
+def test_visitors_cannot_fake_their_address_on_vercel(web, monkeypatch, render, seen):
+    monkeypatch.setattr(web, "ONLINE", True)
+    monkeypatch.setattr(web, "ON_RENDER", render)
+    headers = {"CF-Connecting-IP": "9.9.9.9", "X-Forwarded-For": "1.2.3.4, 10.0.0.1"}
+    with web.app.test_request_context(headers=headers):
+        assert web.client_ip() == seen
+
+
 def test_nobody_can_replace_the_ai_key(client):
     assert client.post("/api/settings/key", json={"api_key": "gsk_" + "x" * 30}).status_code == 404
 
