@@ -45,7 +45,13 @@ DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "complaints.d
 # ==============================================================================
 # Complaint storage
 # ==============================================================================
-store = open_store(os.getenv("REDIS_URL", "").strip(), DB_PATH)
+def redis_address():
+    """REDIS_URL. When Upstash is connected through Vercel's Storage tab with a prefix, the
+    name gets longer, such as STORAGE_REDIS_URL, so that is accepted too."""
+    names = ["REDIS_URL", "KV_URL"] + sorted(n for n in os.environ if n.endswith(("_REDIS_URL", "_KV_URL")))
+    return next((os.environ[n].strip() for n in names if os.getenv(n, "").strip()), "")
+
+store = open_store(redis_address(), DB_PATH)
 
 def connected():
     """False online without Redis: a complaint sent there would never reach the school."""

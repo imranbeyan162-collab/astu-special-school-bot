@@ -174,3 +174,13 @@ def test_old_passcode_is_gone_from_the_project():
             if b"astu ss2026" in path.read_bytes().lower():
                 found.add(name.as_posix())
     assert found <= allowed
+
+
+def test_the_database_address_is_found_under_the_names_vercel_gives_it(web, monkeypatch):
+    assert web.redis_address() == ""
+    monkeypatch.setenv("STORAGE_REDIS_URL", "rediss://from-prefix")
+    assert web.redis_address() == "rediss://from-prefix"
+    monkeypatch.setenv("KV_URL", "rediss://from-kv")
+    assert web.redis_address() == "rediss://from-kv"
+    monkeypatch.setenv("REDIS_URL", " rediss://own ")
+    assert web.redis_address() == "rediss://own"

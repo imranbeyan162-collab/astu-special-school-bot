@@ -71,7 +71,7 @@ They are connected only through the Redis database, so both need the same `REDIS
 
 ## 🌐 How to Publish Online for Free
 
-1. On [Upstash](https://console.upstash.com), create a free Redis database and copy its `rediss://` address.
+1. In the student project on Vercel, open **Storage**, create an **Upstash for Redis** database (free plan, region Washington D.C. / `us-east-1`) and connect it. Vercel adds `REDIS_URL` by itself. Later connect the same database to the admin project. (Or create it on [Upstash](https://console.upstash.com) and add its `rediss://` address as `REDIS_URL` by hand.)
 2. On [Vercel](https://vercel.com), import this GitHub repository **twice**, as two projects with different names.
 3. Add these under **Settings → Environment Variables**, then redeploy:
 

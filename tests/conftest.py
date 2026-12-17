@@ -14,6 +14,8 @@ import storage
 TEST_ADMIN_CODE = "test-only-passcode"
 for name in ("GROQ", "GROQ_API_KEY", "GROQ_KEY", "GEMINI_API_KEY", "REDIS_URL", "SECRET_KEY", "RENDER", "VERCEL"):
     os.environ[name] = ""
+for name in [n for n in os.environ if n == "KV_URL" or n.endswith(("_REDIS_URL", "_KV_URL"))]:
+    del os.environ[name]
 os.environ["ADMIN_CODE"] = TEST_ADMIN_CODE
 _scratch = os.path.join(tempfile.mkdtemp(prefix="astu-tests-"), "import.db")
 real_open_store = storage.open_store
