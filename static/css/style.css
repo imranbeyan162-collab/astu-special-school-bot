@@ -98,12 +98,16 @@ a { color: inherit; text-underline-offset: 3px; }
   border-bottom: 1px solid var(--line);
 }
 .name {
+  display: inline-flex;
+  align-items: center;
+  gap: 11px;
   font-weight: 600;
   font-size: 19px;
   letter-spacing: -0.015em;
   text-decoration: none;
   white-space: nowrap;
 }
+.logo { flex: none; width: 36px; height: 36px; }
 .top-links { display: flex; align-items: center; gap: 28px; font-size: 16px; }
 .top-links a:not(.button), .plain-link { color: var(--muted); text-decoration: none; }
 .plain-link { padding: 10px 0; border: 0; background: none; }
@@ -404,7 +408,8 @@ legend span { display: block; font-size: 16px; font-weight: 400; color: var(--mu
 @media (max-width: 899px) {
   :root { --top-height: 60px; --gutter: 20px; }
   .top { padding: 0 20px; }
-  .name { font-size: 18px; }
+  .name { font-size: 18px; gap: 10px; }
+  .logo { width: 32px; height: 32px; }
   .top-links { display: none; }
   .menu-button { display: block; }
 

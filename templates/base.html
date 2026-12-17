@@ -6,17 +6,18 @@
   <title>{% block title %}ASTU Special School{% endblock %}</title>
   <meta name="description" content="Ask about ASTU Special School in Adama, Ethiopia, or send the school a complaint or suggestion.">
   <meta name="theme-color" content="#0d1424">
-  <link rel="icon" href="/static/img/icon.svg" type="image/svg+xml">
+  <link rel="icon" href="/static/img/logo-48.png" type="image/png">
+  <link rel="apple-touch-icon" href="/static/img/apple-touch-icon.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+Ethiopic:wght@400;600&family=Schibsted+Grotesk:wght@400;500;600&display=swap">
-  <link rel="stylesheet" href="/static/css/style.css?v=9">
+  <link rel="stylesheet" href="/static/css/style.css?v=10">
 </head>
 <body class="{% block body_class %}{% endblock %}">
   <a class="skip" href="#main">Skip to the page</a>
 
   <header class="top">
-    <a class="name" href="/">ASTU Special School</a>
+    <a class="name" href="/"><img class="logo" src="/static/img/logo.png" alt="" width="36" height="36">ASTU Special School</a>
     <nav class="top-links" aria-label="Main">
       <button type="button" class="plain-link" data-new-chat hidden>New chat</button>
       <a href="/reply">Check a reply</a>
@@ -27,7 +28,7 @@
 
   <dialog class="menu" id="menu" aria-label="Menu">
     <div class="menu-top">
-      <span class="name">ASTU Special School</span>
+      <span class="name"><img class="logo" src="/static/img/logo.png" alt="" width="36" height="36">ASTU Special School</span>
       <button type="button" class="menu-button" id="menuClose">Close</button>
     </div>
     <ul class="menu-links">
