@@ -3,6 +3,7 @@ import csv
 import io
 import hashlib
 import hmac
+import posixpath
 import secrets
 import sqlite3
 import sys
@@ -12,7 +13,7 @@ from dotenv import load_dotenv
 from redis.exceptions import RedisError
 
 from answers import HOME, LANGUAGES, backup_answer, detect_language, language_guide, saved_answer
-from storage import STATUSES, normalize_ticket_id, open_store
+from storage import normalize_ticket_id, open_store
 
 # Search and load .env from current directory first, or from python project
 load_dotenv()
@@ -104,19 +105,33 @@ def is_admin():
 # Keeping the two websites apart
 # ==============================================================================
 SHARED_ADDRESSES = ("/", "/api/health", "/static/<path:filename>")
+ADMIN_PAGES = ("/admin",)
+OPEN_TO_STRANGERS = ("/api/admin/login", "/api/admin/logout")
+
+# Everything the admin website may load. It has no inline scripts, so even if a
+# student's text ever slipped into the page as HTML, it could not run.
+ADMIN_CONTENT_POLICY = "; ".join((
+    "default-src 'self'", "style-src 'self' https://fonts.googleapis.com", "font-src https://fonts.gstatic.com",
+    "img-src 'self' data:", "object-src 'none'", "base-uri 'none'", "form-action 'self'", "frame-ancestors 'none'"))
 
 @app.before_request
 def keep_the_websites_apart():
     address = request.url_rule.rule if request.url_rule else ""
-    for_admin = address == "/admin" or address.startswith("/api/admin/")
+    for_admin = address in ADMIN_PAGES or address.startswith("/api/admin/")
     if address not in SHARED_ADDRESSES and for_admin != (SITE == "admin"):
         abort(404)
+    if SITE != "admin" and posixpath.normpath((request.view_args or {}).get("filename", "")).startswith("admin"):
+        abort(404)
+    if address.startswith("/api/admin/") and address not in OPEN_TO_STRANGERS and not is_admin():
+        return jsonify({"error": "You were signed out. Sign in again."}), 401
 
 @app.after_request
 def protect_the_admin_website(response):
     if SITE == "admin":
         response.headers["X-Robots-Tag"] = "noindex, nofollow"
         response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Content-Security-Policy"] = ADMIN_CONTENT_POLICY
+        response.headers["Referrer-Policy"] = "no-referrer"
         if not request.path.startswith("/static/"):
             response.headers["Cache-Control"] = "no-store"
     return response
@@ -234,8 +249,7 @@ COMPLAINT_CATEGORIES = (
 @app.route("/")
 def index():
     if SITE == "admin":
-        return render_template("admin.html", authenticated=is_admin(), connected=connected(),
-                               student_site=STUDENT_SITE_URL)
+        return admin_page("complaints.html")
     return render_template("index.html", languages=LANGUAGES, home=HOME)
 
 @app.route("/complaint")
@@ -365,6 +379,11 @@ def track_complaint():
 # ==============================================================================
 # Admin website
 # ==============================================================================
+def admin_page(template, **values):
+    if not is_admin():
+        return render_template("admin/sign_in.html")
+    return render_template(f"admin/{template}", connected=connected(), student_site=STUDENT_SITE_URL, **values)
+
 @app.route("/admin")
 def old_admin_address():
     return redirect("/")
@@ -374,7 +393,7 @@ def admin_login():
     if ADMIN_CODE is None:
         return jsonify({
             "success": False,
-            "error": "Admin sign-in is not set up yet. A new ADMIN_CODE has to be set on the server."
+            "error": "Sign-in is not set up yet. ADMIN_CODE is missing in this website's settings."
         }), 503
 
     limit_key = f"login:{client_ip()}"
@@ -384,7 +403,7 @@ def admin_login():
     code = text_field(read_json(), "code", 200)
     if not hmac.compare_digest(code.encode(), ADMIN_CODE.encode()):
         store.hit(limit_key, 15 * 60)
-        return jsonify({"success": False, "error": "Wrong passcode. Please try again."}), 401
+        return jsonify({"success": False, "error": "Wrong passcode. Try again."}), 401
 
     session.clear()
     session.permanent = True
@@ -398,55 +417,43 @@ def admin_logout():
 
 @app.route("/api/admin/complaints", methods=["GET"])
 def get_admin_complaints():
-    if not is_admin():
-        return jsonify({"error": "Please sign in."}), 401
+    labels = dict(COMPLAINT_CATEGORIES)
+    return jsonify({"success": True, "complaints": [
+        dict(c, category=labels.get(c["category"], c["category"])) for c in store.all()]})
 
-    status_filter = request.args.get("status", "").strip().lower()
-    category_filter = request.args.get("category", "").strip().lower()
-    search_query = request.args.get("q", "").strip().lower()
-
-    complaints = store.all()
-
-    stats = {"total": len(complaints), **{status: 0 for status in STATUSES}}
-    for c in complaints:
-        stats[c["status"]] = stats.get(c["status"], 0) + 1
-
-    if status_filter and status_filter != "all":
-        complaints = [c for c in complaints if c["status"].lower() == status_filter]
-    if category_filter and category_filter != "all":
-        complaints = [c for c in complaints if c["category"].lower() == category_filter]
-    if search_query:
-        searched = ("ticket_id", "subject", "message", "student_name", "grade_section", "contact_info")
-        complaints = [c for c in complaints if any(search_query in (c[f] or "").lower() for f in searched)]
-
-    return jsonify({"success": True, "complaints": complaints, "stats": stats})
-
-@app.route("/api/admin/complaints/<ticket_id>/update", methods=["POST"])
-def update_admin_complaint(ticket_id):
-    if not is_admin():
-        return jsonify({"error": "Please sign in."}), 401
-
+@app.route("/api/admin/complaints/<ticket_id>/answer", methods=["POST"])
+def answer_complaint(ticket_id):
+    """The decision and the answer are saved together, so a student never sees one without the other."""
     data = read_json()
-    status = data.get("status")
-    admin_notes = text_field(data, "admin_notes", 5000) if isinstance(data.get("admin_notes"), str) else None
+    decision = text_field(data, "decision", 20)
+    answer = text_field(data, "answer", 5000)
 
-    if status is None and admin_notes is None:
-        return jsonify({"error": "Nothing to update."}), 400
-    if status is not None and status not in STATUSES:
-        return jsonify({"error": "Unknown status."}), 400
+    if decision not in ("Approved", "Not approved"):
+        return jsonify({"error": "Choose Approved or Not approved."}), 400
+    if not answer:
+        return jsonify({"error": "Write an answer for the student."}), 400
+    if not store.update(ticket_id, status=decision, admin_notes=answer):
+        return complaint_is_gone()
+    return jsonify({"success": True})
 
-    if not store.update(ticket_id, status=status, admin_notes=admin_notes):
-        return jsonify({"error": "Complaint not found."}), 404
-    return jsonify({"success": True, "message": f"Complaint {ticket_id} updated."})
+@app.route("/api/admin/complaints/<ticket_id>/solved", methods=["POST"])
+def mark_complaint_solved(ticket_id):
+    complaint = store.get(ticket_id)
+    if not complaint:
+        return complaint_is_gone()
+    if complaint["status"] not in ("Approved", "Solved"):
+        return jsonify({"error": "Only an approved complaint can be marked as solved."}), 400
+    store.update(ticket_id, status="Solved")
+    return jsonify({"success": True})
 
 @app.route("/api/admin/complaints/<ticket_id>", methods=["DELETE"])
 def delete_admin_complaint(ticket_id):
-    if not is_admin():
-        return jsonify({"error": "Please sign in."}), 401
-
     if not store.delete(ticket_id):
-        return jsonify({"error": "Complaint not found."}), 404
-    return jsonify({"success": True, "message": f"Complaint {ticket_id} deleted."})
+        return complaint_is_gone()
+    return jsonify({"success": True})
+
+def complaint_is_gone():
+    return jsonify({"error": "This complaint was deleted."}), 404
 
 def spreadsheet_safe(value):
     """Stop Excel from running student text that starts like a formula."""
@@ -455,9 +462,6 @@ def spreadsheet_safe(value):
 
 @app.route("/api/admin/export", methods=["GET"])
 def export_complaints():
-    if not is_admin():
-        return jsonify({"error": "Please sign in."}), 401
-
     fields = ("ticket_id", "created_at", "student_name", "grade_section", "contact_info",
               "category", "subject", "message", "status", "admin_notes")
     output = io.StringIO()

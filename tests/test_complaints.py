@@ -18,13 +18,13 @@ def test_student_sends_school_replies_student_reads(client, admin, send):
     assert re.fullmatch(r"ASTU-[2-9A-HJKMNP-Z]{4}-[2-9A-HJKMNP-Z]{4}", code)
 
     arrived = admin.get("/api/admin/complaints").get_json()["complaints"]
-    assert [(c["ticket_id"], c["student_name"], c["status"]) for c in arrived] == [(code, "Sara", "Pending")]
+    assert [(c["ticket_id"], c["student_name"], c["status"]) for c in arrived] == [(code, "Sara", "New")]
 
-    assert admin.post(f"/api/admin/complaints/{code}/update", json={"status": "Resolved"}).status_code == 200
-    assert admin.post(f"/api/admin/complaints/{code}/update", json={"admin_notes": "መስኮቱ ተጠግኗል"}).status_code == 200
+    answer = {"decision": "Approved", "answer": "መስኮቱ ተጠግኗል"}
+    assert admin.post(f"/api/admin/complaints/{code}/answer", json=answer).status_code == 200
 
     seen = client.post("/api/complaints/track", json={"ticket_id": code}).get_json()["complaint"]
-    assert seen["status"] == "Resolved"
+    assert seen["status"] == "Approved"
     assert seen["admin_response"] == "መስኮቱ ተጠግኗል"
     assert seen["message"] == "The window in room 4 is broken."
 
@@ -62,38 +62,63 @@ def test_broken_requests_do_not_crash(client, stranger, body):
         assert status in (400, 401), url
 
 
-def test_newest_first_filters_search_and_totals(admin, send):
+def listed(admin):
+    return admin.get("/api/admin/complaints").get_json()["complaints"]
+
+
+def test_newest_first_with_readable_topics(admin, send):
     first = send(subject="Library hours")
     second = send(subject="Water tap", category="General Suggestion")
-    admin.post(f"/api/admin/complaints/{first}/update", json={"status": "Under Review"})
-
-    def listed(query=""):
-        return [c["ticket_id"] for c in admin.get(f"/api/admin/complaints{query}").get_json()["complaints"]]
-
-    assert listed() == [second, first]
-    assert listed("?status=Under%20Review") == [first]
-    assert listed("?category=General%20Suggestion") == [second]
-    assert listed("?q=WATER") == [second]
-    stats = admin.get("/api/admin/complaints?q=water").get_json()["stats"]
-    assert stats == {"total": 2, "Pending": 1, "Under Review": 1, "Resolved": 0, "Dismissed": 0}
+    assert [(c["ticket_id"], c["category"]) for c in listed(admin)] == [
+        (second, "A suggestion, or something else"), (first, "Classrooms and campus")]
 
 
-def test_changing_status_keeps_the_reply(admin, send):
+@pytest.mark.parametrize("body", [
+    {"decision": "Approved"}, {"decision": "Not approved", "answer": "   "}, {"answer": "Yes"},
+    {"decision": "Solved", "answer": "Yes"}, {"decision": "Hacked", "answer": "Yes"}, {},
+])
+def test_a_decision_always_comes_with_an_answer(client, admin, send, body):
     code = send()
-    admin.post(f"/api/admin/complaints/{code}/update", json={"admin_notes": "We are on it"})
-    admin.post(f"/api/admin/complaints/{code}/update", json={"status": "Dismissed"})
-    complaint = admin.get("/api/admin/complaints").get_json()["complaints"][0]
-    assert (complaint["status"], complaint["admin_notes"]) == ("Dismissed", "We are on it")
+    assert admin.post(f"/api/admin/complaints/{code}/answer", json=body).status_code == 400
+    seen = client.post("/api/complaints/track", json={"ticket_id": code}).get_json()["complaint"]
+    assert (seen["status"], seen["admin_response"]) == ("New", "")
 
 
-def test_delete_and_unknown_codes(admin, send):
+def test_the_school_can_change_its_answer(admin, send):
+    code = send()
+    for answer in ({"decision": "Not approved", "answer": "No money for it"}, {"decision": "Approved", "answer": "We found the money"}):
+        assert admin.post(f"/api/admin/complaints/{code}/answer", json=answer).status_code == 200
+    assert (listed(admin)[0]["status"], listed(admin)[0]["admin_notes"]) == ("Approved", "We found the money")
+
+
+def test_only_an_approved_complaint_can_be_solved(client, admin, send):
     code = send()
     url = f"/api/admin/complaints/{code}"
-    assert admin.post(f"{url}/update", json={"status": "Hacked"}).status_code == 400
+    assert admin.post(f"{url}/solved", json={}).status_code == 400
+    admin.post(f"{url}/answer", json={"decision": "Not approved", "answer": "Sorry"})
+    assert admin.post(f"{url}/solved", json={}).status_code == 400
+    admin.post(f"{url}/answer", json={"decision": "Approved", "answer": "On Monday"})
+    assert admin.post(f"{url}/solved", json={}).status_code == 200
+    seen = client.post("/api/complaints/track", json={"ticket_id": code}).get_json()["complaint"]
+    assert (seen["status"], seen["admin_response"]) == ("Solved", "On Monday")
+
+
+@pytest.mark.parametrize("old, new", [("Pending", "New"), ("Under Review", "New"), ("Resolved", "Solved"), ("Dismissed", "Not approved")])
+def test_complaints_from_before_the_rebuild_still_open(store, admin, send, old, new):
+    code = send()
+    store.update(code, status=old)
+    assert store.get(code)["status"] == listed(admin)[0]["status"] == new
+
+
+def test_delete_and_unknown_codes(client, admin, send):
+    code = send()
+    url = f"/api/admin/complaints/{code}"
     assert admin.delete(url).status_code == 200
     assert admin.delete(url).status_code == 404
-    assert admin.post(f"{url}/update", json={"status": "Resolved"}).status_code == 404
-    assert admin.get("/api/admin/complaints").get_json()["complaints"] == []
+    assert admin.post(f"{url}/answer", json={"decision": "Approved", "answer": "Yes"}).status_code == 404
+    assert admin.post(f"{url}/solved", json={}).status_code == 404
+    assert client.post("/api/complaints/track", json={"ticket_id": code}).status_code == 404
+    assert listed(admin) == []
 
 
 def test_export_opens_safely_in_excel(admin, send):

@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <title>{% block title %}School administration{% endblock %} | ASTU Special School</title>
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="theme-color" content="#0d1424">
+  <link rel="icon" href="/static/img/icon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+Ethiopic:wght@400;600&family=Schibsted+Grotesk:wght@400;500;600&display=swap">
+  <link rel="stylesheet" href="/static/css/style.css?v=8">
+  <link rel="stylesheet" href="/static/admin/admin.css?v=1">
+</head>
+<body class="admin">
+  <a class="skip" href="#main">Skip to the page</a>
+  <header class="top">
+    <a class="name" href="/">ASTU Special School</a>
+    {% block nav %}
+    <nav class="sections" aria-label="Main">
+      <a href="/" {% if section == "complaints" %}aria-current="page"{% endif %}>Complaints</a>
+    </nav>
+    <div class="top-end">
+      <a class="plain-link wide-only" href="{{ student_site }}" target="_blank" rel="noopener">Student website</a>
+      <button type="button" class="plain-link" id="signOut">Sign out</button>
+    </div>
+    {% endblock %}
+  </header>
+  {% block page %}
+  {% if not connected %}
+  <p class="banner" role="alert">This website is not connected to the student website yet, so nothing can arrive or be saved. Set REDIS_URL to the same address on both websites.</p>
+  {% endif %}
+  <main id="main">{% block main %}{% endblock %}</main>
+  <dialog class="box" id="signInAgain" aria-labelledby="signInAgainTitle">
+    <h2 id="signInAgainTitle">Sign in again</h2>
+    <p>You were signed out. What you wrote is still here.</p>
+    {% include "admin/_passcode.html" %}
+  </dialog>
+  {% endblock %}
+  {% block scripts %}{% endblock %}
+</body>
+</html>

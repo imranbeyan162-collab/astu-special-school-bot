@@ -1,0 +1,20 @@
+{% extends "admin/base.html" %}
+{% block title %}Sign in{% endblock %}
+{% block nav %}{% endblock %}
+{% block page %}
+<div class="page">
+  <aside class="side" aria-hidden="true">
+    <figure>
+      <img src="/static/img/school-building.jpg" width="981" height="977" alt="">
+    </figure>
+  </aside>
+  <main id="main" class="main">
+    <div class="sheet">
+      <h1>School administration</h1>
+      <p class="lead">Read and answer what students send to the school.</p>
+      {% include "admin/_passcode.html" %}
+    </div>
+  </main>
+</div>
+{% endblock %}
+{% block scripts %}<script type="module" src="/static/admin/sign_in.js?v=1"></script>{% endblock %}

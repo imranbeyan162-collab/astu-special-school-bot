@@ -10,14 +10,27 @@ from conftest import TEST_ADMIN_CODE
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 
-@pytest.mark.parametrize("method, url", [
-    ("get", "/api/admin/complaints"),
-    ("get", "/api/admin/export"),
-    ("post", "/api/admin/complaints/ASTU-2222-2222/update"),
-    ("delete", "/api/admin/complaints/ASTU-2222-2222"),
-])
-def test_admin_actions_need_sign_in(stranger, method, url):
-    assert getattr(stranger, method)(url).status_code == 401
+def calls(website, prefix):
+    """Every (address, method) the website has under a prefix, also ones added later."""
+    for rule in website.app.url_map.iter_rules():
+        if rule.rule.startswith(prefix):
+            url = rule.rule.replace("<ticket_id>", "ASTU-2222-2222")
+            assert "<" not in url, f"give {rule.rule} an example value here"
+            yield from ((url, method) for method in rule.methods - {"OPTIONS", "HEAD"})
+
+
+def test_every_admin_action_needs_sign_in(office, stranger):
+    open_to_strangers = {"/api/admin/login", "/api/admin/logout"}
+    closed = [(url, method) for url, method in calls(office, "/api/admin/") if url not in open_to_strangers]
+    assert len(closed) >= 5
+    for url, method in closed:
+        assert stranger.open(url, method=method, json={}).status_code == 401, url
+
+
+def test_pages_show_only_the_sign_in_form_to_strangers(stranger, admin):
+    assert "data-passcode" in stranger.get("/").get_data(as_text=True)
+    assert "Sign out" not in stranger.get("/").get_data(as_text=True)
+    assert "Sign out" in admin.get("/").get_data(as_text=True)
 
 
 def test_sign_out(admin):
@@ -113,15 +126,25 @@ def test_admin_website_is_hidden_from_search_engines_and_other_sites(stranger):
     assert response.headers["Cache-Control"] == "no-store"
 
 
+def test_student_text_can_never_run_as_code_on_the_admin_website(stranger):
+    policy = stranger.get("/").headers["Content-Security-Policy"]
+    assert "default-src 'self'" in policy and "unsafe" not in policy and "script-src" not in policy
+    for path in (ROOT / "static" / "admin").glob("*.js"):
+        text = path.read_text(encoding="utf-8")
+        assert not any(risky in text for risky in ("innerHTML", "insertAdjacentHTML", "document.write", "eval(")), path.name
+    for path in (ROOT / "templates" / "admin").glob("*.html"):
+        text = path.read_text(encoding="utf-8")
+        assert "|safe" not in text and " style=" not in text and " onclick=" not in text, path.name
+
+
 def test_student_website_has_no_admin_part(client, web):
     """Every admin address, also ones added later, must not exist on the student website."""
     assert web.ADMIN_CODE is None
-    admin_rules = [rule for rule in web.app.url_map.iter_rules() if "admin" in rule.rule]
-    assert len(admin_rules) >= 7
-    for rule in admin_rules:
-        url = rule.rule.replace("<ticket_id>", "ASTU-2222-2222")
-        for method in rule.methods - {"OPTIONS", "HEAD"}:
-            assert client.open(url, method=method).status_code == 404, url
+    for url, method in [*calls(web, "/api/admin/"), *calls(web, "/admin")]:
+        assert client.open(url, method=method).status_code == 404, url
+    for path in (ROOT / "static" / "admin").iterdir():
+        assert client.get(f"/static/admin/{path.name}").status_code == 404, path.name
+        assert client.get(f"/static/./admin/{path.name}").status_code == 404, path.name
     for trick in ("//api/admin/complaints", "/api/admin/../admin/complaints", "/%61dmin", "/api/%61dmin/complaints"):
         assert client.get(trick, follow_redirects=True).status_code == 404, trick
 

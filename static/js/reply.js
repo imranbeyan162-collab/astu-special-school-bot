@@ -1,3 +1,5 @@
+import { friendlyDate } from './dates.js';
+
 const form = document.getElementById('replyForm');
 const ticket = document.getElementById('ticket');
 const button = document.getElementById('checkReply');
@@ -5,10 +7,10 @@ const error = document.getElementById('replyError');
 const result = document.getElementById('result');
 
 const STATUS = {
-  Pending: 'Received. The school has not looked at it yet.',
-  'Under Review': 'The school is looking into it.',
-  Resolved: 'Resolved.',
-  Dismissed: 'Closed.',
+  New: 'Received. The school has not answered yet.',
+  Approved: 'The school approved it.',
+  'Not approved': 'The school did not approve it.',
+  Solved: 'Solved.',
 };
 
 function show(id, value) {
@@ -49,7 +51,7 @@ async function check() {
     document.getElementById('replyText').classList.toggle('is-empty', !complaint.admin_response);
     show('sentTitle', complaint.subject);
     show('sentText', complaint.message);
-    show('sentDate', `Sent ${complaint.created_at}`);
+    show('sentDate', `Sent ${friendlyDate(complaint.created_at)}`);
     result.hidden = false;
     result.focus({ preventScroll: true });
   } catch {

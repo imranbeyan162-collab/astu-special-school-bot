@@ -1,0 +1,67 @@
+{% extends "admin/base.html" %}
+{% set section = "complaints" %}
+{% block title %}Complaints{% endblock %}
+
+{% block main %}
+<div class="desk" id="desk">
+  <section class="inbox" aria-label="All complaints">
+    <div class="inbox-top">
+      <h1 id="headline" aria-live="polite">Loading</h1>
+      <label class="hidden-label" for="search">Search complaints</label>
+      <input id="search" type="search" placeholder="Search" autocomplete="off">
+      <div class="filters" role="group" aria-label="Show">
+        <button type="button" data-filter="all" aria-pressed="true">All</button>
+        <button type="button" data-filter="new" aria-pressed="false">Need an answer</button>
+        <button type="button" data-filter="answered" aria-pressed="false">Answered</button>
+      </div>
+      <p class="note" id="loadError" role="status" hidden></p>
+    </div>
+    <ul class="rows" id="rows"></ul>
+    <p class="note" id="empty" hidden></p>
+    <p class="inbox-end"><a href="/api/admin/export" download>Download for Excel</a></p>
+  </section>
+
+  <section class="detail" id="detail" tabindex="-1" aria-label="Complaint">
+    <a class="back" href="#">All complaints</a>
+    <p class="note" id="nothing">Choose a complaint to read it.</p>
+
+    <article id="complaint" hidden>
+      <h2 id="subject"></h2>
+      <p class="meta" id="meta"></p>
+      <p class="message" id="message"></p>
+      <dl class="facts sender" id="sender"></dl>
+
+      <form id="answerForm" novalidate>
+        <fieldset class="decision">
+          <legend>Your decision</legend>
+          <label><input type="radio" name="decision" value="Approved"> Approved</label>
+          <label><input type="radio" name="decision" value="Not approved"> Not approved</label>
+        </fieldset>
+        <div class="field">
+          <label for="answer">Answer to the student</label>
+          <textarea id="answer" name="answer" rows="5" maxlength="5000"></textarea>
+        </div>
+        <p class="form-error" id="answerError" role="alert" hidden></p>
+        <p class="done" id="done" role="status"></p>
+        <div class="actions">
+          <button type="submit" class="button button-large" id="sendAnswer">Send answer</button>
+          <button type="button" class="button-quiet button-large" id="markSolved" hidden>Mark as solved</button>
+        </div>
+      </form>
+      <button type="button" class="plain-link delete" id="askDelete">Delete this complaint</button>
+    </article>
+  </section>
+</div>
+
+<dialog class="box" id="deleteBox" aria-labelledby="deleteTitle">
+  <h2 id="deleteTitle">Delete this complaint?</h2>
+  <p>The student's code will stop working, and the complaint can't be brought back.</p>
+  <p class="form-error" id="deleteError" role="alert" hidden></p>
+  <div class="actions">
+    <button type="button" class="button" id="confirmDelete">Delete it</button>
+    <button type="button" class="button-quiet" id="keep">Keep it</button>
+  </div>
+</dialog>
+{% endblock %}
+
+{% block scripts %}<script type="module" src="/static/admin/complaints.js?v=1"></script>{% endblock %}

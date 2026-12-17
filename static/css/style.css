@@ -78,7 +78,7 @@ a { color: inherit; text-underline-offset: 3px; }
 .button { background: var(--brick); color: #fff; }
 .button:hover { background: var(--brick-dark); }
 .button:disabled { background: var(--navy-raised); color: var(--muted); cursor: default; }
-.button-quiet { border-color: var(--line-strong); }
+.button-quiet { border-color: var(--line-strong); background: none; }
 .button-quiet:hover { border-color: var(--text); }
 .button-large { min-height: 52px; padding: 0 26px; }
 

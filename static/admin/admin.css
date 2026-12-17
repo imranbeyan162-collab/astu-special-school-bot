@@ -1,0 +1,140 @@
+/* ASTU Special School: admin website. Colors, buttons and fields come from css/style.css. */
+
+.admin { --green: #86c98f; }
+
+/* Top bar */
+
+.sections { display: flex; gap: 26px; margin-right: auto; padding-left: 16px; align-self: stretch; }
+.sections a {
+  display: flex;
+  align-items: center;
+  border-bottom: 2px solid transparent;
+  color: var(--muted);
+  text-decoration: none;
+}
+.sections a:hover { color: var(--text); }
+.sections [aria-current="page"] { color: var(--text); border-color: var(--orange); }
+.top-end { display: flex; align-items: center; gap: 26px; font-size: 16px; }
+.top-end a { text-decoration: none; }
+
+.banner { padding: 14px 28px; border-bottom: 1px solid var(--peach); color: var(--peach); }
+.note { color: var(--muted); }
+
+/* Complaints: the list on the left, one complaint on the right */
+
+.desk {
+  display: grid;
+  grid-template-columns: clamp(320px, 32vw, 480px) minmax(0, 1fr);
+  height: calc(100dvh - var(--top-height));
+}
+.banner ~ main .desk { height: calc(100dvh - var(--top-height) - 56px); }
+.inbox { overflow-y: auto; border-right: 1px solid var(--line); }
+.inbox-top { padding: 26px 28px 14px; border-bottom: 1px solid var(--line); }
+.inbox h1, .board h1 { font-size: 30px; font-weight: 600; line-height: 1.15; letter-spacing: -0.03em; }
+.inbox [type="search"] {
+  width: 100%;
+  min-height: 46px;
+  margin-top: 18px;
+  padding: 8px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--navy-raised);
+}
+.filters { display: flex; flex-wrap: wrap; gap: 4px 20px; margin-top: 10px; }
+.filters button {
+  padding: 8px 0 5px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--muted);
+  font-size: 16px;
+}
+.filters button:hover { color: var(--text); }
+.filters [aria-pressed="true"] { color: var(--text); border-color: var(--orange); }
+#loadError { margin-top: 10px; color: var(--peach); }
+#empty { padding: 22px 28px; }
+.inbox-end { padding: 20px 28px 32px; font-size: 16px; color: var(--muted); }
+
+.rows li { border-bottom: 1px solid var(--line); }
+.rows a {
+  display: block;
+  padding: 15px 28px 15px 25px;
+  border-left: 3px solid transparent;
+  text-decoration: none;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.rows a:hover { background: var(--navy-raised); }
+.rows a:focus-visible { outline-offset: -3px; }
+.rows [aria-current="true"] { background: var(--navy-raised); border-color: var(--orange); }
+.rows span { display: block; }
+.row-title { font-weight: 600; }
+.meta { font-size: 15px; color: var(--muted); }
+.state { font-size: 15px; color: var(--muted); }
+.state-new { color: var(--peach); }
+.state-approved, .state-solved { color: var(--green); }
+
+.detail { overflow-y: auto; padding: 34px clamp(24px, 4vw, 64px) 48px; }
+.back { display: none; }
+.detail article { max-width: 720px; overflow-wrap: anywhere; }
+.detail h2 { margin-bottom: 8px; font-size: 32px; font-weight: 600; line-height: 1.15; letter-spacing: -0.03em; }
+.detail .meta span { margin-right: 14px; }
+.message { margin: 22px 0 18px; font-size: 19px; white-space: pre-wrap; }
+.sender { padding: 0; border-top: 1px solid var(--line); }
+
+.detail fieldset { margin-top: 30px; }
+.decision { display: flex; flex-wrap: wrap; gap: 10px; padding-top: 0; border: 0; }
+.decision legend { float: none; margin-bottom: 10px; font-size: 17px; font-weight: 500; }
+.decision label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 0 18px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.decision label:hover { border-color: var(--text); }
+.decision label:has(:checked) { border-color: var(--orange); background: var(--navy-raised); }
+.decision label:has(:focus-visible) { outline: 2px solid var(--peach); outline-offset: 3px; }
+.decision input { width: 18px; height: 18px; margin: 0; accent-color: var(--orange); outline: none; }
+.detail .field { margin-top: 24px; }
+.done { color: var(--green); }
+.done:not(:empty) { margin-bottom: 18px; }
+.delete { margin-top: 26px; font-size: 16px; text-decoration: underline; }
+
+/* Boxes on top of the page */
+
+.box {
+  width: min(480px, calc(100vw - 32px));
+  padding: 28px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--navy);
+  color: var(--text);
+}
+.box::backdrop { background: rgb(5 9 18 / 0.75); }
+.box h2 { margin-bottom: 8px; font-size: 24px; font-weight: 600; line-height: 1.2; letter-spacing: -0.02em; }
+.box > p { margin-bottom: 22px; color: var(--muted); }
+.box > .form-error { color: var(--peach); }
+.passcode .button-quiet { min-height: 52px; min-width: 84px; }
+
+@media (max-width: 899px) {
+  .admin:has(.sections) { --top-height: 104px; }
+  .admin .top:has(.sections) { flex-wrap: wrap; align-content: stretch; gap: 0 16px; }
+  .sections { order: 1; width: 100%; height: 46px; margin: 0 -20px; padding: 0 20px; box-sizing: content-box; border-top: 1px solid var(--line); }
+  .top-end { margin-left: auto; }
+  .wide-only { display: none; }
+
+  .desk, .banner ~ main .desk { display: block; height: auto; }
+  .inbox, .detail { overflow: visible; border: 0; }
+  .inbox-top { padding: 22px 20px 12px; }
+  .rows a { padding: 14px 20px 14px 17px; }
+  #empty, .inbox-end { padding-left: 20px; padding-right: 20px; }
+  .desk.has-open .inbox, .desk:not(.has-open) .detail { display: none; }
+  .detail { padding: 12px 20px 40px; }
+  .detail h2 { font-size: 27px; }
+  .back { display: inline-block; padding: 10px 0; margin-bottom: 8px; color: var(--muted); }
+  .decision label { flex: 1; white-space: nowrap; }
+}

@@ -17,7 +17,15 @@ from contextlib import closing
 
 import redis
 
-STATUSES = ("Pending", "Under Review", "Resolved", "Dismissed")
+STATUSES = ("New", "Approved", "Not approved", "Solved")
+
+# Names used before the admin website was rebuilt. Old complaints still carry them.
+_OLD_STATUSES = {"Pending": "New", "Under Review": "New", "Resolved": "Solved", "Dismissed": "Not approved"}
+
+
+def _with_new_status(complaint):
+    return dict(complaint, status=_OLD_STATUSES.get(complaint["status"], complaint["status"]))
+
 
 # No 0/O, 1/I/L: students copy these codes by hand.
 CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
@@ -61,7 +69,7 @@ class SqliteStore:
                     category TEXT NOT NULL,
                     subject TEXT NOT NULL,
                     message TEXT NOT NULL,
-                    status TEXT NOT NULL DEFAULT 'Pending',
+                    status TEXT NOT NULL DEFAULT 'New',
                     admin_notes TEXT DEFAULT ''
                 )
             """)
@@ -73,7 +81,7 @@ class SqliteStore:
         return conn
 
     def add(self, complaint):
-        row = dict(complaint, status="Pending", admin_notes="")
+        row = dict(complaint, status="New", admin_notes="")
         while True:
             row["ticket_id"] = new_ticket_id()
             try:
@@ -92,12 +100,12 @@ class SqliteStore:
     def get(self, ticket_id):
         with closing(self._connect()) as conn:
             row = conn.execute("SELECT * FROM complaints WHERE ticket_id = ?", (ticket_id,)).fetchone()
-        return dict(row) if row else None
+        return _with_new_status(dict(row)) if row else None
 
     def all(self):
         """Every complaint, newest first."""
         with closing(self._connect()) as conn:
-            return [dict(row) for row in conn.execute("SELECT * FROM complaints ORDER BY id DESC")]
+            return [_with_new_status(dict(row)) for row in conn.execute("SELECT * FROM complaints ORDER BY id DESC")]
 
     def update(self, ticket_id, status=None, admin_notes=None):
         with closing(self._connect()) as conn, conn:
@@ -133,9 +141,9 @@ class SqliteStore:
 class RedisStore:
     """Complaints live in three hashes, each keyed by ticket code.
 
-    Status and reply are separate from the complaint itself so that two admins
-    changing different things at the same moment cannot overwrite each other,
-    and so that listing everything costs only three Redis commands.
+    Status and reply are separate from the complaint itself, so answering never
+    rewrites what the student sent, and listing everything costs only three
+    Redis commands.
     """
     permanent = True
 
@@ -150,8 +158,8 @@ class RedisStore:
     @staticmethod
     def _build(ticket_id, raw, status, reply):
         complaint = json.loads(raw)
-        complaint.update(ticket_id=ticket_id, status=status or "Pending", admin_notes=reply or "")
-        return complaint
+        complaint.update(ticket_id=ticket_id, status=status or "New", admin_notes=reply or "")
+        return _with_new_status(complaint)
 
     def add(self, complaint):
         record = json.dumps(dict(complaint, id=self.client.incr(self.COUNTER)), ensure_ascii=False)
